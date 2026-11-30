@@ -2695,7 +2695,7 @@ let PRODUCT_LIBRARY = {
       else { totalTrainBurn = restBurn + trainBurn; deficit = trainDeficit; }
       cal = totalTrainBurn - deficit;
       const restCal = restBurn - restDeficit;
-      // 蛋白 1.8g/kg，脂肪 0.8g/kg（固定）
+      // 蛋白 2.0g/kg，脂肪 0.8g/kg（固定）
       const proteinK = appData.profile.proteinCoefficient || 2.0, fatK = 0.8;
       const protein = Math.round(w * proteinK);
       const fat = Math.round(w * fatK);
@@ -4000,7 +4000,7 @@ let PRODUCT_LIBRARY = {
 【配餐模式 v2：周节点循环】
 1. 以周为节点：周初生成一周配餐计划（周一生成，存于 weeklyPlan），每天按计划吃，周末做周复盘（reviewWeekly：对比周初体重与当前体重，决定下周碳水调整）
 2. 一周结构（实际排期，勿写错）：${getWeekTemplateDesc()}；腹肌碎片10分钟在推日和腿日末尾做，腹部一周两练（注意：用户顺延训练后，以当前周模板为准）
-3. 训练日碳水=按训练日热量目标反推（总消耗−500缺口−蛋白−脂肪后÷4），不是简单倍率×体重；休息日碳水同理按休息日热量反推（约100g）；蛋白1.8g/kg、脂肪0.8g/kg全天固定。用户说「碳水改成X倍」→ 调 profile.carbOverrideK 并重新配餐（该值仅展示用）
+3. 训练日碳水=按训练日热量目标反推（总消耗−400缺口−蛋白−脂肪后÷4），不是简单倍率×体重；休息日碳水同理按休息日热量反推（约87g）；蛋白2.0g/kg、脂肪0.8g/kg全天固定。用户说「碳水改成X倍」→ 调 profile.carbOverrideK 并重新配餐（该值仅展示用）
 3b. 当用户说「调整/调低/按建议来/改缺口/热量改」等（尤其上下文涉及缺口偏大、训练欲望低、掉秤快、犯困），必须调用 update_profile_setting 真正执行修改（缺口建议200-300），不得只回复方向让用户再选
 3c. 当用户问「缺口多少/几倍碳水/碳水倍率/热量目标/配餐参数/摄入多少」等数据查询，调用 query_plan_summary 直接给出计算好的数字；不要用 generate_week_plan_v2（那是生成/重算周餐用的）
 4. 当前固定三餐体系（v2.1+，用户定制；配餐营养=熟后口径，采购清单和商品库=生重口径）：
