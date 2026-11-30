@@ -390,8 +390,8 @@
   </div>
 
   <script>
-    const VERSION = "2.4.60";
-    const DATA_VERSION = 16;
+    const VERSION = "2.4.61";
+    const DATA_VERSION = 17;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
     
@@ -2031,6 +2031,11 @@ let PRODUCT_LIBRARY = {
         data.weeklyPlan = null;
         data.dataVersion = 16;
       }
+      if (data.dataVersion < 17) {
+        // v2.4.61：午餐主食由三色糙米改为长粒香米（生熟比 2.3），周配餐需重建
+        data.weeklyPlan = null;
+        data.dataVersion = 17;
+      }
       return data;
     }
     
@@ -2873,8 +2878,8 @@ let PRODUCT_LIBRARY = {
       // 用新蔬菜 buildMeal，算 fixedProtein 时用新蔬菜的营养
       const lunchVeg = buildMeal([[lunchVeg1Name, veg1Grams], [lunchVeg2Name, veg2Grams]], lib);
       // v2.4.0：顺序修正——先定主食（按碳水目标反推），再定蛋白（把主食蛋白算进去）
-      // v2.4.13：主食动态读取（支持替换糙米→长粒香米等）
-      const riceName = (appData.ingredientSwaps && appData.ingredientSwaps["三色糙米"]) || "三色糙米";
+      // v2.4.61：午餐主食默认改为长粒香米（用户指定；替换机制仍生效，可换回三色糙米）
+      const riceName = (appData.ingredientSwaps && appData.ingredientSwaps["长粒香米"]) || "长粒香米";
       // v2.4.16：晚餐主食动态读取（支持替换土豆→红薯等）
       const dinnerStapleName = (appData.ingredientSwaps && appData.ingredientSwaps["土豆"]) || "土豆";
       const riceInfo = lib[riceName], potatoInfo = lib[dinnerStapleName];
@@ -3380,7 +3385,7 @@ let PRODUCT_LIBRARY = {
         const vegs = mon.meals.lunch.items.filter(it => it.category === "蔬菜" && !it.missing).map(it => it.name);
         return vegs.length > 0 ? vegs : ["上海青", "大青椒"];
       }
-      const catMap = { "午餐的?蔬菜": getCurrentLunchVegs(), "晚餐的?蔬菜": "西兰花", "午餐的?主食": "三色糙米", "晚餐的?主食": "土豆", "午餐的?蛋白": "鸡胸肉", "晚餐的?蛋白": "琵琶腿" };
+      const catMap = { "午餐的?蔬菜": getCurrentLunchVegs(), "晚餐的?蔬菜": "西兰花", "午餐的?主食": "长粒香米", "晚餐的?主食": "土豆", "午餐的?蛋白": "鸡胸肉", "晚餐的?蛋白": "琵琶腿" };
       let catHit = null;
       for (const k of Object.keys(catMap)) {
         const m = text.match(new RegExp(k + "\\s*(?:改为|换成|换成了|改成|调整为|换为)\\s*([^\\s,，。.？?！!、]+)"));
@@ -3718,7 +3723,7 @@ let PRODUCT_LIBRARY = {
             "土豆": "土豆", "马铃薯": "土豆",
             "鸡胸": "鸡胸肉", "鸡胸肉": "鸡胸肉",
             "鸡腿": "琵琶腿", "琵琶腿": "琵琶腿",
-            "糙米": "三色糙米", "杂粮饭": "三色糙米"
+            "糙米": "三色糙米", "杂粮饭": "三色糙米", "香米": "长粒香米", "长粒米": "长粒香米"
           };
           const normalize = n => {
             const key = String(n || '').trim();
@@ -4013,7 +4018,7 @@ let PRODUCT_LIBRARY = {
    - 午餐（周备餐冷冻）：长粒香米+鸡胸+蔬菜+牛油果油（克数按目标碳水/蛋白/脂肪动态计算，不是固定值）
    - 晚餐（清淡无油）：土豆+琵琶腿+西兰花（克数同上动态计算）
    - 训练日练后餐：力量训练后30分钟内喝乳清蛋白粉30g（一勺，约119kcal/22g蛋白），已计入当日配餐数值；休息日不补
-   - 生熟换算：鸡胸生→熟×0.75、琵琶腿带骨生→去皮去骨纯熟肉×0.5、三色糙米干→熟饭×2.5（当前主食；长粒香米×2.3）、土豆生→熟×0.9
+   - 生熟换算：鸡胸生→熟×0.75、琵琶腿带骨生→去皮去骨纯熟肉×0.5、长粒香米干→熟饭×2.3（当前主食）、三色糙米干→熟饭×2.5、土豆生→熟×0.9
 5. 用户说「重新配餐/根据新身体数据重新配餐/按今早体测重新算/按最新体重调整下周吃什么」→ 必须先调 update_profile_setting 把最新体重/体脂写入 profile（体重体脂来自用户刚说的或最近一次体测记录），再调 generate_week_plan_v2 强制重算覆盖本周计划；说「复盘」→ 调 weekly_review
 5b. 用户说「根据新的身体数据制定新的周配餐计划」「按我刚测的数据重新配」这类话，不要只回复"本周已存在"，必须实际调 update_profile_setting + generate_week_plan_v2 两步执行
 6. 采购联动：配餐→周采购清单（按商品包装规格换算件数）→入库后库存联动→备餐按份数消耗库存
@@ -4045,7 +4050,7 @@ let PRODUCT_LIBRARY = {
 - 严禁没调工具就直接回复"已替换XX为YY""已调整""已记录"——那是幻觉，用户会看到界面没变
 - 若工具返回 success=false（如食材库没有新食材），必须如实告诉用户失败原因（如"食材库还没有芹菜，先告诉我价格营养或上传截图"），不要假装成功
 - 工具调用完后界面会自动刷新，不需要让用户手动刷新
-- 用户说"午餐蔬菜改为X/晚餐蔬菜换成X/主食换X/蛋白换X"这类类别词时，当前配餐的默认食材是：午餐蔬菜=上海青、午餐另一蔬菜=大青椒、晚餐蔬菜=西兰花、午餐主食=三色糙米、晚餐主食=土豆、午餐蛋白=鸡胸肉、晚餐蛋白=琵琶腿；调 replace_ingredient 时 oldName 用这些具体名（不是"午餐蔬菜"四个字），newName 用用户说的X
+- 用户说"午餐蔬菜改为X/晚餐蔬菜换成X/主食换X/蛋白换X"这类类别词时，当前配餐的默认食材是：午餐蔬菜=上海青、午餐另一蔬菜=大青椒、晚餐蔬菜=西兰花、午餐主食=长粒香米、晚餐主食=土豆、午餐蛋白=鸡胸肉、晚餐蛋白=琵琶腿；调 replace_ingredient 时 oldName 用这些具体名（不是"午餐蔬菜"四个字），newName 用用户说的X
 - 调 replace_ingredient 前先确认 newName 在食材库/商品库里；不在就告诉用户"食材库还没有X，先告诉我价格营养或上传截图"，不要假装成功`;
 
 
@@ -4760,7 +4765,7 @@ let PRODUCT_LIBRARY = {
       const lunchVeg2Name = (appData.ingredientSwaps && appData.ingredientSwaps["大青椒"]) || "大青椒";
       // v2.2.41：周备餐总克数动态计算（从周配餐数据汇总7天生重）
       // v2.4.12：自动识别主食名称和生熟换算系数
-      let mainGrainName = "三色糙米", riceYield = 2.5;
+      let mainGrainName = "长粒香米", riceYield = 2.3;
       // 从周配餐第一天午餐找主食
       const firstDayLunch = plan.days[dayOrder[0]] && plan.days[dayOrder[0]].meals && plan.days[dayOrder[0]].meals.lunch;
       if (firstDayLunch && firstDayLunch.items) {
