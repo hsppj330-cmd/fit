@@ -390,8 +390,8 @@
   </div>
 
   <script>
-    const VERSION = "2.4.59";
-    const DATA_VERSION = 15;
+    const VERSION = "2.4.60";
+    const DATA_VERSION = 16;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
     
@@ -2026,6 +2026,11 @@ let PRODUCT_LIBRARY = {
         data.weeklyPlan = null;   // 口径已变，必须按新口径重建周配餐
         data.dataVersion = 15;
       }
+      if (data.dataVersion < 16) {
+        // v2.4.60：早餐燕麦 60g → 45g（牛奶仍 250ml），释放约 10g 碳水给午晚主食；周配餐需按新模板重建
+        data.weeklyPlan = null;
+        data.dataVersion = 16;
+      }
       return data;
     }
     
@@ -2842,7 +2847,7 @@ let PRODUCT_LIBRARY = {
       // 早餐=微波燕麦蛋杯+南瓜子仁+巴西莓粉+牛奶；午餐=糙米饭+腌油鸡胸+水煮蔬菜（牛油果油全部并入腌料，油脂集中在早/午）；
       // 晚餐=烤/煮土豆+卤鸡腿(去皮食)+水煮西兰花（无油清淡）；训练日练后30分钟内乳清蛋白
       const isRest = dayType === 'rest';
-      const breakfast = buildMeal([["燕麦片", 60], ["鸡蛋", 53], ["南瓜子仁", 10], ["巴西莓粉", 5], ["纯牛奶", 250]], lib);  // 鸡蛋带壳60g，蛋壳约12%，可食53g（用户实测）
+      const breakfast = buildMeal([["燕麦片", 45], ["鸡蛋", 53], ["南瓜子仁", 10], ["巴西莓粉", 5], ["纯牛奶", 250]], lib);  // v2.4.60：燕麦60→45g（牛奶仍250ml），释放约10g碳水给午晚主食；鸡蛋带壳60g，蛋壳约12%，可食53g
       // 午餐蔬菜=动态蔬菜（当前小水白菜，按替换自动算克数，保持蔬菜总热量≈37kcal）；晚餐=土豆+卤鸡腿+水煮西兰花250g
       // 早餐+练后乳清30g固定；蛋白=剩余蛋白反推（鸡胸60%+琵琶腿40%），脂肪=剩余全由牛油果油补
       // v2.2.5：训练日主食按目标碳水反推（糙米60% + 土豆40% 分担主食碳），carbOverrideK=2.5 时自动减主食、缺口拉至300-500；
@@ -4004,7 +4009,7 @@ let PRODUCT_LIBRARY = {
 3b. 当用户说「调整/调低/按建议来/改缺口/热量改」等（尤其上下文涉及缺口偏大、训练欲望低、掉秤快、犯困），必须调用 update_profile_setting 真正执行修改（缺口建议200-300），不得只回复方向让用户再选
 3c. 当用户问「缺口多少/几倍碳水/碳水倍率/热量目标/配餐参数/摄入多少」等数据查询，调用 query_plan_summary 直接给出计算好的数字；不要用 generate_week_plan_v2（那是生成/重算周餐用的）
 4. 当前固定三餐体系（v2.1+，用户定制；配餐营养=熟后口径，采购清单和商品库=生重口径）：
-   - 早餐（每日现做，微波中高火3分钟）：燕麦60g+生全蛋1个+南瓜子仁10g+巴西莓粉5g（替代蓝莓）+纯牛奶250g
+   - 早餐（每日现做，微波中高火3分钟）：燕麦45g+生全蛋1个+南瓜子仁10g+巴西莓粉5g（替代蓝莓）+纯牛奶250g
    - 午餐（周备餐冷冻）：长粒香米+鸡胸+蔬菜+牛油果油（克数按目标碳水/蛋白/脂肪动态计算，不是固定值）
    - 晚餐（清淡无油）：土豆+琵琶腿+西兰花（克数同上动态计算）
    - 训练日练后餐：力量训练后30分钟内喝乳清蛋白粉30g（一勺，约119kcal/22g蛋白），已计入当日配餐数值；休息日不补
@@ -4896,7 +4901,7 @@ let PRODUCT_LIBRARY = {
           <div class="space-y-3 text-sm leading-relaxed text-gray-700">
             <div class="bg-white rounded-xl p-3">
               <div class="font-medium text-amber-700 mb-1">🥚 早餐 · 每天现做（生重口径，不批量）</div>
-              <div>燕麦片60g（生干）+ 清水约150ml + 生鸡蛋1个（带壳约60g，可食约53g）打散 → 微波炉中高火3分钟</div>
+              <div>燕麦片45g（生干）+ 清水约150ml + 生鸡蛋1个（带壳约60g，可食约53g）打散 → 微波炉中高火3分钟</div>
               <div class="text-xs text-gray-500 mt-1">取出后加南瓜子仁10g + 巴西莓粉5g（替代蓝莓），配纯牛奶250ml喝</div>
             </div>
             <div class="bg-white rounded-xl p-3 border-l-4 border-blue-500">
