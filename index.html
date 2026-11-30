@@ -246,7 +246,7 @@
               </div>
               <div>
                 <label class="text-sm text-gray-600">蛋白质系数 (g/kg)</label>
-                <input type="number" step="0.1" id="setting-protein" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm" placeholder="1.8">
+                <input type="number" step="0.1" id="setting-protein" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm" placeholder="2.0">
               </div>
               <div>
                 <label class="text-sm text-gray-600">每日热量缺口 (大卡)</label>
@@ -390,8 +390,8 @@
   </div>
 
   <script>
-    const VERSION = "2.4.58";
-    const DATA_VERSION = 13;
+    const VERSION = "2.4.59";
+    const DATA_VERSION = 15;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
     
@@ -1115,7 +1115,7 @@ const DEFAULT_INGREDIENT_PRICES = {
     const DEFAULT_SUPPLEMENT_LIBRARY = {};
     const DEFAULT_RULES = {
       cheatMealPerWeek: 1,
-      proteinCoefficient: 1.8,
+      proteinCoefficient: 2.0,
       calorieDeficit: 500,
       trainingBurnCalories: 400,
       notes: "可通过对话修改或自学习入库"
@@ -1875,7 +1875,7 @@ let PRODUCT_LIBRARY = {
         trainDeficit: 400,    // 训练日缺口（v2.4.58：从500收窄到400，更稳保肌）
         restDeficit: 400,     // 休息日缺口
         absDeficit: 400,      // 腹肌日缺口（v2.4.58：从266统一到400）
-        proteinCoefficient: 1.8, 
+        proteinCoefficient: 2.0, 
         weekHours: "3次",     // 每周3练三分化
         trainingDays: ["周一","周三","周五","周六"]  // 推/拉/腿/腹
       },
@@ -2014,6 +2014,17 @@ let PRODUCT_LIBRARY = {
           data.weeklyPlan = null;
         }
         data.dataVersion = 14;
+      }
+      if (data.dataVersion < 15) {
+        // v2.4.59 配餐口径修正（审计结论落地）：
+        // ① 琵琶腿营养按可食部折算（带骨毛重 × 0.65 食部），并反向放大毛重克数保证蛋白达标
+        // ② 去掉休息日淀粉碳水 40g 保底（原逻辑把 28g 抬到 40g，全天碳水超标 12g）
+        // ③ 蛋白系数默认 1.8 → 2.0（只升级旧默认值，用户自设的其它值保留）
+        if (!data.profile.proteinCoefficient || Math.abs(data.profile.proteinCoefficient - 1.8) < 0.001) {
+          data.profile.proteinCoefficient = 2.0;
+        }
+        data.weeklyPlan = null;   // 口径已变，必须按新口径重建周配餐
+        data.dataVersion = 15;
       }
       return data;
     }
@@ -2617,6 +2628,12 @@ let PRODUCT_LIBRARY = {
       "香蕉": { category: "水果", kcalPer100: 93, proteinPer100: 1.4, carbsPer100: 22.0, fatPer100: 0.2, price: 4, unit: "500g", storage: "常温" }
     };
 
+    // v2.4.59：可食部比例（带骨/带壳食材）——独立常量，云端商品库同步(商品库.json)会覆盖 PRODUCT_LIBRARY，
+    // 把 edibleRatio 放在常量里才不会被云端数据冲掉（否则又回到「带骨毛重当纯肉」的老口径）。
+    const EDIBLE_RATIO = {
+      "琵琶腿": 0.65   // 带骨带皮毛重→去皮去骨可食部：骨+皮约35%；营养值为每100g可食部
+    };
+
     // 合并食材营养库：默认库 + 商品库（有营养数据自动并入并推断类别）
     function getIngredientLib() {
       const lib = JSON.parse(JSON.stringify(DEFAULT_INGREDIENT_LIBRARY));
@@ -2641,6 +2658,7 @@ let PRODUCT_LIBRARY = {
           category: cat,
           kcalPer100: np.calories || 0, proteinPer100: np.protein || 0,
           carbsPer100: np.carbs || 0, fatPer100: np.fat || 0,
+          edibleRatio: EDIBLE_RATIO[name] || p.edibleRatio || 1,   // v2.4.59：可食部比例（带骨/带壳食材按可食部算营养）
           price: packPrice,
           perPrice: p.perPrice || 0,
           unit: p.unit || "500g", storage: p.storage || "常温",
@@ -2678,7 +2696,7 @@ let PRODUCT_LIBRARY = {
       cal = totalTrainBurn - deficit;
       const restCal = restBurn - restDeficit;
       // 蛋白 1.8g/kg，脂肪 0.8g/kg（固定）
-      const proteinK = appData.profile.proteinCoefficient || 1.8, fatK = 0.8;
+      const proteinK = appData.profile.proteinCoefficient || 2.0, fatK = 0.8;
       const protein = Math.round(w * proteinK);
       const fat = Math.round(w * fatK);
       // 碳水根据热量目标反推
@@ -2708,9 +2726,10 @@ let PRODUCT_LIBRARY = {
       const avgTrainBurn = Math.round((KEEP_BURN.push + KEEP_BURN.pull + KEEP_BURN.legs) / 3);
       const deficit = appData.profile.trainDeficit || 400;
       const calories = restBurn + avgTrainBurn - deficit;
-      const protein = Math.round(w * 1.8), fat = Math.round(w * 0.8);
+      const proteinK = appData.profile.proteinCoefficient || 2.0;
+      const protein = Math.round(w * proteinK), fat = Math.round(w * 0.8);
       const carbs = Math.round((calories - protein * 4 - fat * 9) / 4);
-      return { carbs, protein, fat, calories, carbsK: carbs / w, proteinK: 1.8, fatK: 0.8 };
+      return { carbs, protein, fat, calories, carbsK: carbs / w, proteinK, fatK: 0.8 };
     }
 
     function sumMacros(items) {
@@ -2763,6 +2782,12 @@ let PRODUCT_LIBRARY = {
 
     function buildMeal(items, lib) {
       const out = [];
+      // v2.4.59：营养按「可食部」计算——带骨食材（琵琶腿）克数是采购毛重，营养值本身是每100g可食部，
+      // 必须先乘 edibleRatio 再算，否则把骨头重量当成肉，蛋白/热量虚高。grams 仍保留毛重供采购/成本使用。
+      const edibleOf = (name, grams) => {
+        const i = lib[name];
+        return grams * ((i && i.edibleRatio) ? i.edibleRatio : 1);
+      };
       (items || []).forEach((pair) => {
         const name = pair[0], grams = pair[1] || 0;
         // 实时食材替换：用户在对话里说「上海青换成小水白菜」后，全局生效（配餐/采购/成本联动）
@@ -2772,22 +2797,25 @@ let PRODUCT_LIBRARY = {
         const existing = out.find(x => x.name === realName && !x.missing);
         if (existing) {
           existing.grams += grams;
+          existing.edibleGrams = Math.round(edibleOf(realName, existing.grams) * 10) / 10;
           const li = lib[existing.name];
           if (li) {
-            existing.kcal = Math.round(li.kcalPer100 * existing.grams / 100);
-            existing.protein = Math.round(li.proteinPer100 * existing.grams / 100 * 10) / 10;
-            existing.carbs = Math.round(li.carbsPer100 * existing.grams / 100 * 10) / 10;
-            existing.fat = Math.round(li.fatPer100 * existing.grams / 100 * 10) / 10;
+            const e = existing.edibleGrams;
+            existing.kcal = Math.round(li.kcalPer100 * e / 100);
+            existing.protein = Math.round(li.proteinPer100 * e / 100 * 10) / 10;
+            existing.carbs = Math.round(li.carbsPer100 * e / 100 * 10) / 10;
+            existing.fat = Math.round(li.fatPer100 * e / 100 * 10) / 10;
           }
           return;
         }
         if (!info) { out.push({ name: realName, grams, kcal: 0, protein: 0, carbs: 0, fat: 0, category: "缺失", missing: true }); return; }
+        const e = edibleOf(realName, grams);
         out.push({
-          name: realName, grams, category: info.category,
-          kcal: Math.round(info.kcalPer100 * grams / 100),
-          protein: Math.round(info.proteinPer100 * grams / 100 * 10) / 10,
-          carbs: Math.round(info.carbsPer100 * grams / 100 * 10) / 10,
-          fat: Math.round(info.fatPer100 * grams / 100 * 10) / 10,
+          name: realName, grams, edibleGrams: Math.round(e * 10) / 10, category: info.category,
+          kcal: Math.round(info.kcalPer100 * e / 100),
+          protein: Math.round(info.proteinPer100 * e / 100 * 10) / 10,
+          carbs: Math.round(info.carbsPer100 * e / 100 * 10) / 10,
+          fat: Math.round(info.fatPer100 * e / 100 * 10) / 10,
           missing: false
         });
       });
@@ -2849,7 +2877,7 @@ let PRODUCT_LIBRARY = {
       let potatoGrams = isRest ? 200 : 285;
       if (riceInfo && potatoInfo && riceInfo.carbsPer100 > 0 && potatoInfo.carbsPer100 > 0) {
         const fixedCarbs = breakfast.sum.carbs + lunchVeg.sum.carbs + dinnerSide.sum.carbs + (postWorkout ? postWorkout.sum.carbs : 0);
-        const starchCarbs = Math.max(40, Math.round(macros.carbs - fixedCarbs));
+        const starchCarbs = Math.max(0, Math.round(macros.carbs - fixedCarbs));   // v2.4.59：去掉40g保底（原逻辑休息日碳水超标12g）
         riceGrams = Math.round(starchCarbs * 0.6 / riceInfo.carbsPer100 * 100);
         potatoGrams = Math.round(starchCarbs * 0.4 / potatoInfo.carbsPer100 * 100);
       }
@@ -2867,19 +2895,20 @@ let PRODUCT_LIBRARY = {
       let chickenGrams = 110;  // 默认值
       let drumstickGrams = 95;
       if (chickenInfo && chickenInfo.proteinPer100 > 0 && drumstickInfo && drumstickInfo.proteinPer100 > 0) {
-        const chickenProteinPerG = chickenInfo.proteinPer100 / 100;
-        const drumstickProteinPerG = drumstickInfo.proteinPer100 / 100;
-        chickenGrams = Math.round(0.6 * remainingProtein / chickenProteinPerG);
-        drumstickGrams = Math.round(0.4 * remainingProtein / drumstickProteinPerG);
+        // v2.4.59：目标是「可食部蛋白」，反推采购毛重时必须除以可食部比例（琵琶腿 0.65）
+        const chickenProteinPerRawG = chickenInfo.proteinPer100 / 100 * (chickenInfo.edibleRatio || 1);
+        const drumstickProteinPerRawG = drumstickInfo.proteinPer100 / 100 * (drumstickInfo.edibleRatio || 1);
+        chickenGrams = Math.round(0.6 * remainingProtein / chickenProteinPerRawG);
+        drumstickGrams = Math.round(0.4 * remainingProtein / drumstickProteinPerRawG);
       }
       // v2.2.51：脂肪动态算——扣掉所有其他食材的脂肪（除牛油果油外）
       // 其他食材：早餐 + 糙米 + 鸡胸 + 午餐蔬菜 + 西兰花 + 琵琶腿 + 练后
       const fixedFat = breakfast.sum.fat 
-        + (riceInfo ? riceInfo.fatPer100 * riceGrams / 100 : 0)
+        + (riceInfo ? riceInfo.fatPer100 * riceGrams / 100 * (riceInfo.edibleRatio || 1) : 0)
         + lunchVeg.sum.fat
-        + (chickenInfo ? chickenInfo.fatPer100 * chickenGrams / 100 : 0)
+        + (chickenInfo ? chickenInfo.fatPer100 * chickenGrams / 100 * (chickenInfo.edibleRatio || 1) : 0)
         + dinnerSide.sum.fat
-        + (drumstickInfo ? drumstickInfo.fatPer100 * drumstickGrams / 100 : 0)
+        + (drumstickInfo ? drumstickInfo.fatPer100 * drumstickGrams / 100 * (drumstickInfo.edibleRatio || 1) : 0)
         + (postWorkout ? postWorkout.sum.fat : 0);
       const remainingFat = Math.max(0, Math.round(macros.fat - fixedFat));
       // 剩余脂肪全由牛油果油提供
@@ -4824,8 +4853,11 @@ let PRODUCT_LIBRARY = {
         const fmtItems = (meal, mode) => {
           if (!meal || !meal.items) return '<span class="text-gray-400">(数据缺失)</span>';
           return meal.items.map(it => {
-            const label = it.name === "鸡蛋" ? "鸡蛋(带壳60g)" : it.name;
             const cooked = cookedWeightGrams(it.name, it.grams);
+            if (it.name === "琵琶腿" && mode === "cooked" && cooked) {
+              return "卤鸡腿肉(熟·去骨去皮) <b>" + cooked + "g</b><span class=\"text-xs text-gray-400\">(带骨毛重" + it.grams + "g)</span>";
+            }
+            const label = it.name === "鸡蛋" ? "鸡蛋(带壳60g)" : it.name;
             if (mode === "cooked" && cooked) {
               return label + "(熟) <b>" + cooked + "g</b><span class=\"text-xs text-gray-400\">(生" + it.grams + "g)</span>";
             }
@@ -5136,7 +5168,7 @@ let PRODUCT_LIBRARY = {
                   ? '<span class="text-xs bg-gray-300 text-gray-600 px-3 py-1.5 rounded-lg">✓ 已吃</span>'
                   : '<button class="text-xs bg-green-500 text-white px-3 py-1.5 rounded-lg" onclick="recordPlannedMeal(\'' + key + '\')">这餐吃了</button>'}
               </div>
-              <div class="text-sm text-gray-600 space-y-0.5">${meal.items.map(it => { const showG = isCookedMeal ? (cookedWeightGrams(it.name, it.grams) || it.grams) : it.grams; return '<div>· ' + it.name + ' ' + showG + 'g（' + it.kcal + 'kcal）</div>'; }).join('')}</div>
+              <div class="text-sm text-gray-600 space-y-0.5">${meal.items.map(it => { const showG = isCookedMeal ? (cookedWeightGrams(it.name, it.grams) || it.grams) : it.grams; const dispName = (it.name === '琵琶腿' && isCookedMeal) ? '卤鸡腿肉(熟·去骨去皮)' : it.name; return '<div>· ' + dispName + ' ' + showG + 'g（' + it.kcal + 'kcal）</div>'; }).join('')}</div>
               <div class="text-xs text-gray-400 mt-2">合计 ${meal.sum.calories}kcal · 蛋白${meal.sum.protein}g · 碳水${meal.sum.carbs}g · 脂肪${meal.sum.fat}g${meal.cost ? ' · 约' + meal.cost + '元' : ''}</div>
             </div>`;
         }
@@ -5462,7 +5494,7 @@ let PRODUCT_LIBRARY = {
       document.getElementById('setting-weight').value = appData.profile.weight || 65;
       document.getElementById('setting-bodyfat').value = appData.profile.bodyFat || 20;
       document.getElementById('setting-target-fat').value = appData.profile.targetBodyFat || 15;
-      document.getElementById('setting-protein').value = appData.profile.proteinCoefficient || 1.6;
+      document.getElementById('setting-protein').value = appData.profile.proteinCoefficient || 2.0;
       document.getElementById('setting-deficit').value = appData.profile.calorieDeficit || 400;
       // v2.3.2：凯圣王参数
       document.getElementById('setting-bmr').value = appData.profile.bmr || 1447;
@@ -5487,7 +5519,7 @@ let PRODUCT_LIBRARY = {
       appData.profile.weight = parseFloat(document.getElementById('setting-weight').value) || 65;
       appData.profile.bodyFat = parseFloat(document.getElementById('setting-bodyfat').value) || 20;
       appData.profile.targetBodyFat = parseFloat(document.getElementById('setting-target-fat').value) || 15;
-      appData.profile.proteinCoefficient = parseFloat(document.getElementById('setting-protein').value) || 1.6;
+      appData.profile.proteinCoefficient = parseFloat(document.getElementById('setting-protein').value) || 2.0;
       appData.profile.calorieDeficit = parseFloat(document.getElementById('setting-deficit').value) || 400;
       // v2.3.1：凯圣王参数
       appData.profile.bmr = parseFloat(document.getElementById('setting-bmr').value) || 1447;
