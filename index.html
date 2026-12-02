@@ -390,7 +390,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.62";
+    const VERSION = "2.4.63";
     const DATA_VERSION = 18;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2416,9 +2416,13 @@ let PRODUCT_LIBRARY = {
       const trainBurn = appData.trainingBurnToday[today] || 0;
       const intake = calculateDailyIntake(today).calories;
       const totalBurn = tdee;
+      // v2.4.63：当天没记录任何饮食时，不能把「TDEE−0」当成缺口（会误报 1900+ 大卡）
+      if (intake <= 0) {
+        return { tdee, trainBurn, totalBurn, intake: 0, deficit: 0, verdict: '🍽️ 今天还没有记录饮食，暂不计算缺口', trained: trainBurn > 0, noIntake: true };
+      }
       const deficit = Math.round(totalBurn - intake);
       const verdict = deficit < 0 ? '⚠️ 摄入超消耗' : (deficit >= 300 && deficit <= 500 ? '✅ 安全减脂缺口（300-500）' : (deficit > 500 ? '⚠️ 缺口偏大（>500）' : '📉 缺口不足（<300）'));
-      return { tdee, trainBurn, totalBurn, intake: Math.round(intake), deficit, verdict, trained: trainBurn > 0 };
+      return { tdee, trainBurn, totalBurn, intake: Math.round(intake), deficit, verdict, trained: trainBurn > 0, noIntake: false };
     }
     
     // ========== 业务逻辑 ==========
@@ -4319,7 +4323,7 @@ let PRODUCT_LIBRARY = {
       
       // v2.2.4 实时热量缺口（基准TDEE + 训练打卡消耗 − 已摄入）
       const df = computeDailyDeficit();
-      document.getElementById('today-deficit').textContent = (df.deficit >= 0 ? '' : '-') + Math.abs(df.deficit) + ' 大卡';
+      document.getElementById('today-deficit').textContent = df.noIntake ? '—' : ((df.deficit >= 0 ? '' : '-') + Math.abs(df.deficit) + ' 大卡');
       document.getElementById('today-burn').textContent = df.totalBurn;
       document.getElementById('today-tdee').textContent = df.tdee;
       document.getElementById('today-train-burn').textContent = df.trainBurn;
@@ -4981,7 +4985,7 @@ let PRODUCT_LIBRARY = {
               <div>乳清蛋白粉 30g 冲泡（一勺，约22g蛋白）</div>
             </div>
             <div class="bg-yellow-50 rounded-xl p-3 text-xs text-gray-600">
-              🧂 <b>每日盐量核算（全量计入，含酱油/蚝油隐形盐）：</b>腌制盐 ${Math.round(weekChickenRaw / 500 * 3)}g÷7≈${(Math.round(weekChickenRaw / 500 * 3) / 7).toFixed(1)}g + 水煮菜盐 ${Math.round((weekVeg1Raw + weekVeg2Raw) / 100)}g÷7≈${(Math.round((weekVeg1Raw + weekVeg2Raw) / 100) / 7).toFixed(1)}g + 卤汁隐形盐 ${Math.round(weekDrumstickRaw / 100 * 0.5)}g÷7≈${(Math.round(weekDrumstickRaw / 100 * 0.5) / 7).toFixed(1)}g ≈ <b>${((Math.round(weekChickenRaw / 500 * 3) + Math.round((weekVeg1Raw + weekVeg2Raw) / 100) + Math.round(weekDrumstickRaw / 100 * 0.5)) / 7).toFixed(1)}g/日</b> ＜ 5g 上限 ✓（复热/蘸料额外加盐请计入，总量别超5g；酱油建议薄盐型）
+              🧂 <b>每日盐量核算（全量计入，含酱油/蚝油隐形盐）：</b>腌制盐 ${(weekChickenRaw / 500 * 5.25).toFixed(1)}g÷7≈${(weekChickenRaw / 500 * 5.25 / 7).toFixed(1)}g + 水煮菜盐 ${Math.round((weekVeg1Raw + weekVeg2Raw) / 100)}g÷7≈${(Math.round((weekVeg1Raw + weekVeg2Raw) / 100) / 7).toFixed(1)}g + 卤汁隐形盐 ${(weekDrumstickRaw / 1000 * 5.3).toFixed(1)}g÷7≈${(weekDrumstickRaw / 1000 * 5.3 / 7).toFixed(1)}g ≈ <b>${((weekChickenRaw / 500 * 5.25 + (weekVeg1Raw + weekVeg2Raw) / 100 + weekDrumstickRaw / 1000 * 5.3) / 7).toFixed(1)}g/日</b>${((weekChickenRaw / 500 * 5.25 + (weekVeg1Raw + weekVeg2Raw) / 100 + weekDrumstickRaw / 1000 * 5.3) / 7) > 5 ? ' ⚠️ 略高于 5g 上限（复热/蘸料另计）' : ' ＜5g 上限 ✓（复热/蘸料额外加盐请计入）'}
               <div class="mt-1">🛢️ <b>油脂集中早/午：</b>早餐0油 + 午餐牛油果油（训练日/休息日按组装表克数；28g/周进腌鸡胸 + ${Math.max(0, Math.round(weekOilLunch - 28))}g/周炒鸡胸，蔬菜水煮无油）+ 晚餐0油，符合「油脂集中在早午、晚餐清淡」</div>
               <div class="mt-1">❄️ 冷冻保存：午餐/晚餐分装冷冻7天，吃前复热至中心70℃以上；早餐不批量，每天现做</div>
             </div>
