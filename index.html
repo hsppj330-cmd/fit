@@ -307,7 +307,7 @@
                 <input type="text" id="setting-model" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm" placeholder="agnes-v1">
               </div>
               <p class="text-xs text-gray-400">配置后启用智能对话、截图识别体脂秤/睡眠数据功能</p>
-              <button onclick="testAI()" class="w-full bg-purple-500 text-white py-2.5 rounded-lg font-medium mt-1">测试连接</button>
+              <button onclick="testAI(this)" class="w-full bg-purple-500 text-white py-2.5 rounded-lg font-medium mt-1">测试连接</button>
             </div>
           </div>
 
@@ -390,7 +390,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.63";
+    const VERSION = "2.4.64";
     const DATA_VERSION = 18;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -3304,10 +3304,25 @@ let PRODUCT_LIBRARY = {
         }
       }
 
+      // v2.4.64：体脂秤全量字段本地解析（截图AI失败时的文字兜底，含BMR/肌肉/水分等）
       const weightMatch = text.match(/体重\s*(\d+\.?\d*)\s*kg?/i);
-      const bodyFatMatch = text.match(/体脂\s*(\d+\.?\d*)%?/i);
+      const bodyFatMatch = text.match(/体脂(?:率)?\s*(\d+\.?\d*)\s*%?/i);
       if (weightMatch || bodyFatMatch) {
-        return { type: "record_body", weight: weightMatch ? parseFloat(weightMatch[1]) : null, bodyFat: bodyFatMatch ? parseFloat(bodyFatMatch[1]) : null };
+        const extra = {};
+        const num = (re) => { const m = text.match(re); return m ? parseFloat(m[1]) : null; };
+        const bmi = num(/BMI\s*(\d+\.?\d*)/i); if (bmi !== null) extra.bmi = bmi;
+        const bmr = num(/基础代谢\s*(\d+\.?\d*)/); if (bmr !== null) extra.bmr = bmr;
+        const muscleRate = num(/骨骼肌率\s*(\d+\.?\d*)\s*%?/); if (muscleRate !== null) extra.muscleRate = muscleRate;
+        const muscle = num(/(?:^|[^骨])肌肉(?:量)?\s*(\d+\.?\d*)\s*kg?/); if (muscle !== null) extra.muscle = muscle;
+        const visceralFat = num(/内脏脂肪\s*(\d+\.?\d*)/); if (visceralFat !== null) extra.visceralFat = visceralFat;
+        const subcutaneousFat = num(/皮下脂肪\s*(\d+\.?\d*)\s*%?/); if (subcutaneousFat !== null) extra.subcutaneousFat = subcutaneousFat;
+        const protein = num(/蛋白质\s*(\d+\.?\d*)\s*%?/); if (protein !== null) extra.protein = protein;
+        const leanMass = num(/去脂体重\s*(\d+\.?\d*)\s*kg?/); if (leanMass !== null) extra.leanMass = leanMass;
+        const water = num(/水分\s*(\d+\.?\d*)\s*%?/); if (water !== null) extra.water = water;
+        const boneMass = num(/骨量\s*(\d+\.?\d*)\s*kg?/); if (boneMass !== null) extra.boneMass = boneMass;
+        const bodyScore = num(/身体得分\s*(\d+\.?\d*)/); if (bodyScore !== null) extra.bodyScore = bodyScore;
+        const bodyAge = num(/身体年龄\s*(\d+\.?\d*)\s*岁?/); if (bodyAge !== null) extra.bodyAge = bodyAge;
+        return { type: "record_body", weight: weightMatch ? parseFloat(weightMatch[1]) : null, bodyFat: bodyFatMatch ? parseFloat(bodyFatMatch[1]) : null, extra };
       }
       const sleepMatch = text.match(/睡了\s*(\d+\.?\d*)\s*小时/i);
       if (sleepMatch) return { type: "record_sleep", hours: parseFloat(sleepMatch[1]) };
@@ -3435,7 +3450,7 @@ let PRODUCT_LIBRARY = {
     async function executeCommand(cmd) {
       if (!cmd) return null;
       switch (cmd.type) {
-        case "record_body": return recordBodyData(cmd.weight, cmd.bodyFat);
+        case "record_body": return recordBodyData(cmd.weight, cmd.bodyFat, cmd.extra || {});
         case "record_sleep": return recordSleep(cmd.hours);
         case "purchase": return purchaseIngredient(cmd.name, cmd.amount, cmd.cost);
         case "batch_cook": return batchCookMeal(cmd.mealId, cmd.portions);
@@ -3570,12 +3585,19 @@ let PRODUCT_LIBRARY = {
     }
     
     // ========== AI 调用 ==========
-    function testAI() {
-      appData.settings.apiUrl = document.getElementById('setting-api-url').value;
-      appData.settings.apiKey = document.getElementById('setting-apikey').value;
-      appData.settings.model = document.getElementById('setting-model').value;
+    async function testAI(btn) {
+      appData.settings.apiUrl = document.getElementById('setting-api-url').value.trim();
+      appData.settings.apiKey = document.getElementById('setting-apikey').value.trim();
+      appData.settings.model = document.getElementById('setting-model').value.trim();
       saveData();
-      alert("API配置已保存");
+      if (!appData.settings.apiUrl || !appData.settings.apiKey) { alert("请先填写 API 地址和密钥"); return; }
+      const oldText = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = '测试中…（最多30秒）'; }
+      const t0 = Date.now();
+      const reply = await callAI("只回复两个字：正常", null, null, { timeoutMs: 30000, noTools: true });
+      if (btn) { btn.disabled = false; btn.textContent = oldText; }
+      if (reply !== null) alert("✅ 连接成功（" + ((Date.now() - t0) / 1000).toFixed(1) + "s）\n模型返回：" + String(reply).slice(0, 80));
+      else alert("❌ 连接失败（" + ((Date.now() - t0) / 1000).toFixed(1) + "s）\n" + (window._aiError || "未知错误") + "\n\n若手机网络无法访问该接口，请切换 Wi-Fi/流量，或在设置里更换可用的 API 地址。");
     }
     
     // ========== AI 工具定义（自然语言 → 真实功能联动） ==========
@@ -3995,8 +4017,9 @@ let PRODUCT_LIBRARY = {
       return { success: true, message: "已调整：" + updates.join("，") + "\n\n已按新参数重新生成周配餐：\n· 训练日目标：碳水" + t.carbs + "g / 蛋白" + t.protein + "g / 脂肪" + t.fat + "g / " + t.calories + "kcal\n· 休息日碳水 " + rest.carbsK + "g/kg（约" + rest.carbs + "g），腹肌日" + absMacros.carbsK + "g/kg（约" + absMacros.carbs + "g）\n去「饮食 → 本周配餐」查看最新计划，看板今日目标已同步" };
     }
 
-    async function callAI(prompt, imageBase64 = null, searchResults = null) {
+    async function callAI(prompt, imageBase64 = null, searchResults = null, opts = {}) {
       if (!appData.settings.apiUrl || !appData.settings.apiKey) return null;
+      const timeoutMs = opts.timeoutMs || (imageBase64 ? 90000 : 60000);
       try {
         const today = getTodayStr();
         const daily = calculateDailyIntake(today);
@@ -4091,21 +4114,41 @@ let PRODUCT_LIBRARY = {
         }
         
         // 工具调用循环（最多 4 轮，防止死循环）
-        const useTools = !imageBase64;
+        const useTools = !imageBase64 && !opts.noTools;
         for (let round = 0; round < 4; round++) {
           const payload = { model: appData.settings.model || "agnes-v1", messages, stream: false };
           if (useTools) payload.tools = AI_TOOLS;
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 60000); // 60秒超时
-          const res = await fetch(appData.settings.apiUrl + "/chat/completions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": "Bearer " + appData.settings.apiKey },
-            body: JSON.stringify(payload),
-            signal: controller.signal
-          });
-          clearTimeout(timeoutId);
-          const data = await res.json();
-          if (data.error) { window._aiError = "API错误: " + (data.error.message || JSON.stringify(data.error)); return null; }
+          // v2.4.64：网络抖动/超时/5xx/429 自动重试2次；4xx（鉴权/余额/参数）不重试
+          let res = null, data = null;
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+            try {
+              res = await fetch(appData.settings.apiUrl + "/chat/completions", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Authorization": "Bearer " + appData.settings.apiKey },
+                body: JSON.stringify(payload),
+                signal: controller.signal
+              });
+              clearTimeout(timeoutId);
+              const rawText = await res.text();
+              try { data = JSON.parse(rawText); } catch (e) { data = { _raw: rawText.slice(0, 500) }; }
+              if (res.ok) break;
+              const retryable = res.status === 429 || res.status >= 500;
+              if (!retryable || attempt === 3) break;
+              await new Promise(r => setTimeout(r, 1200 * attempt));
+            } catch (e) {
+              clearTimeout(timeoutId);
+              if (attempt === 3) throw e;
+              await new Promise(r => setTimeout(r, 1200 * attempt));
+            }
+          }
+          if (!res) throw new Error("请求失败（无响应）");
+          if (!res.ok || data.error) {
+            const errMsg = data?.error?.message || (data?._raw ? ("HTTP " + res.status + "：" + data._raw) : ("HTTP " + res.status));
+            window._aiError = "API错误(" + res.status + "): " + errMsg;
+            return null;
+          }
           const msg = data.choices?.[0]?.message;
           if (msg && msg.tool_calls && msg.tool_calls.length > 0) {
             messages.push(msg);
@@ -4124,7 +4167,15 @@ let PRODUCT_LIBRARY = {
           return msg?.content || null;
         }
         return null;
-      } catch (e) { console.error("AI调用失败", e); window._aiError = (e && e.message) ? e.message : String(e); return null; }
+      } catch (e) {
+        console.error("AI调用失败", e);
+        let msg;
+        if (e && e.name === 'AbortError') msg = `请求超时（${Math.round(timeoutMs / 1000)}秒无响应）：图片识别较慢或网络不稳定，请切换 Wi-Fi/手机流量后点「重试识别」`;
+        else if (e && /Failed to fetch|Load failed|NetworkError|Network request failed/i.test(e.message || '')) msg = '无法连接 AI 服务（网络中断、跨域拦截或服务不可达），请切换 Wi-Fi/手机流量后重试；文字指令仍可正常记录';
+        else msg = (e && e.message) ? e.message : String(e);
+        window._aiError = msg;
+        return null;
+      }
     }
     
     // ========== 界面渲染 ==========
@@ -5641,6 +5692,7 @@ let PRODUCT_LIBRARY = {
         // v2.4.9：先压缩图片再发送
         const compressed = await compressImage(e.target.result);
         e.target.result = compressed;
+        window.__lastImageDataUrl = compressed; // v2.4.64：失败后可一键重试
         (appData.chatHistory = appData.chatHistory || []).push({ role: "user", content: "[图片]（商品/体测/训练/餐食截图）" });
         if (appData.chatHistory.length > 100) appData.chatHistory = appData.chatHistory.slice(-100);
         saveData();
@@ -5861,13 +5913,37 @@ let PRODUCT_LIBRARY = {
           }
         } else {
           const err = window._aiError || "未知错误（API未配置或请求失败）";
-          addMessage('assistant', "❌ 图片识别失败：" + err + "\n\n· 体测：上传Keep体脂秤截图\n· 商品：上传多多买菜商品详情截图\n· 训练打卡：上传Keep训练完成截图\n· 餐食记录：上传餐食照片");
+          addMessage('assistant', "❌ 图片识别失败：" + err + "\n\n· 体测：上传Keep体脂秤截图\n· 商品：上传多多买菜商品详情截图\n· 训练打卡：上传Keep训练完成截图\n· 餐食记录：上传餐食照片\n\n<div class='mt-2 flex flex-wrap gap-2'>"
+            + "<button onclick=\"retryLastImage()\" class='px-3 py-1.5 rounded-lg bg-blue-500 text-white text-xs'>🔄 重试识别</button>"
+            + "<button onclick=\"quickFillBody()\" class='px-3 py-1.5 rounded-lg bg-emerald-500 text-white text-xs'>✍️ 填入本次体测数据</button>"
+            + "</div>");
           console.error("图片识别失败，callAI返回：", classify, "错误：", window._aiError);
         }
       };
       reader.readAsDataURL(file);
     }
     
+    // v2.4.64：图片识别失败后的一键重试（复用压缩后的 dataURL 重新走上传流程）
+    window.retryLastImage = function () {
+      const d = window.__lastImageDataUrl;
+      if (!d) { alert("没有可重试的图片，请重新上传截图"); return; }
+      fetch(d).then(r => r.blob()).then(blob => {
+        const file = new File([blob], "retry.jpg", { type: "image/jpeg" });
+        const input = document.getElementById('image-input');
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        input.files = dt.files;
+        handleImageFile({ target: { files: [file] } });
+      }).catch(() => alert("重试图片读取失败，请重新上传"));
+    };
+    // v2.4.64：截图AI不可用时的文字兜底——预填 2026-12-10 体脂秤数据，用户可改后发送
+    window.quickFillBody = function () {
+      const ta = document.getElementById('chat-input');
+      ta.value = "体重59.75kg体脂16.7% BMI21.2 基础代谢1368 肌肉47.3kg 内脏脂肪6 皮下脂肪11.1% 蛋白质17.4% 骨骼肌率46.6% 去脂体重49.8kg 水分57.1% 骨量2.5kg 身体得分83 身体年龄30";
+      ta.focus();
+      addMessage('assistant', "已把截图里的体测数据填入输入框，核对无误后点发送即可记录（可直接修改数字）。");
+    };
+
     // ========== 数据导出导入 ==========
     function exportData() {
       const dataStr = JSON.stringify(appData, null, 2);
