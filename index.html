@@ -390,7 +390,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.65";
+    const VERSION = "2.4.66";
     const DATA_VERSION = 18;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -4883,6 +4883,7 @@ let PRODUCT_LIBRARY = {
       });
       if (!trainMacros) trainMacros = plan.targets;
       if (!restMacros) restMacros = plan.targets;
+      const restTarget = computeDayMacros('rest'); // v2.4.66：休息日目标系数取真实计算值（原硬编码2.2与休息日低碳口径不符）
       const weekCost = dayOrder.reduce((sum, d) => {
         const day = plan.days[d];
         if (!day || !day.meals) return sum;
@@ -4901,7 +4902,7 @@ let PRODUCT_LIBRARY = {
           <div class="mt-2 bg-white/15 rounded-xl px-3 py-2 text-xs leading-relaxed">
             <div class="font-medium opacity-95">📊 当前实际倍率（按 ${weight}kg 体重）</div>
             <div class="opacity-90 mt-0.5">训练日：碳水 <b>${(trainMacros.carbs/weight).toFixed(1)}g/kg</b> · 蛋白 <b>${(trainMacros.protein/weight).toFixed(1)}g/kg</b> · 脂肪 <b>${(trainMacros.fat/weight).toFixed(1)}g/kg</b>（目标 ${(plan.targets.carbsK||0).toFixed(1)} / ${plan.targets.proteinK} / ${plan.targets.fatK}）</div>
-            <div class="opacity-90">休息日：碳水 <b>${(restMacros.carbs/weight).toFixed(1)}g/kg</b> · 蛋白 <b>${(restMacros.protein/weight).toFixed(1)}g/kg</b> · 脂肪 <b>${(restMacros.fat/weight).toFixed(1)}g/kg</b>（目标 2.2 / ${plan.targets.proteinK} / ${plan.targets.fatK}）</div>
+            <div class="opacity-90">休息日：碳水 <b>${(restMacros.carbs/weight).toFixed(1)}g/kg</b> · 蛋白 <b>${(restMacros.protein/weight).toFixed(1)}g/kg</b> · 脂肪 <b>${(restMacros.fat/weight).toFixed(1)}g/kg</b>（目标 ${(restTarget.carbsK || 0).toFixed(1)} / ${plan.targets.proteinK} / ${plan.targets.fatK}）</div>
           </div>
           <div class="text-xs opacity-70 mt-0.5">营养=做熟后入口口径（由生食材计算，烹饪不改变宏量总量）；采购/库存按生重</div>
         </div>
@@ -4992,7 +4993,7 @@ let PRODUCT_LIBRARY = {
               <div class="font-medium text-purple-700 mb-1">🍗 Step 4 · 晚餐：卤鸡腿 + 土豆 + 西兰花（无油清淡）</div>
               <div>① 卤琵琶腿（带皮带骨）：${weekDrumstickRaw}g → 冷水下锅焯水2分钟 → 换水加卤水：卤料包1袋 + 生抽 ${Math.round(weekDrumstickRaw / 100 * 2)}g + 老抽 ${Math.round(weekDrumstickRaw / 100)}g + 料酒 ${Math.round(weekDrumstickRaw / 100)}g + 姜片 10g + 葱段 → 大火烧开转小火卤 25 分钟，关火焖 10 分钟 → 捞出晾凉后**去皮去骨**，得到纯熟鸡腿肉约 ${Math.round(weekDrumstickRaw * 0.5)}g（组装时用纯肉克重）</div>
               <div>② 土豆：${weekPotatoRaw}g 洗净（可去皮）→ 水煮/蒸 20 分钟至筷子能插透（熟约 ${Math.round(weekPotatoRaw * 0.9)}g）</div>
-              <div>③ 西兰花：${weekBroccoliRaw}g 掰小朵 → 沸水焯 2 分钟（熟约 ${Math.round(weekBroccoliRaw * 0.9)}g，不加油）</div>
+              <div>③ 西兰花：${weekBroccoliRaw}g 掰小朵 → 沸水焯 2 分钟（熟约 ${cookedWeightGrams('西兰花', weekBroccoliRaw)}g，不加油；熟率0.85与营养生熟换算一致）</div>
               <div class="text-xs text-gray-500 mt-1">卤汁盐≈${Math.round(weekDrumstickRaw / 100 * 0.5)}g/周（生抽+老抽隐形盐，全量计入）</div>
             </div>
             <div class="bg-white rounded-xl p-3 border-l-4 border-emerald-500">
