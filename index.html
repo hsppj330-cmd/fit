@@ -390,7 +390,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.64";
+    const VERSION = "2.4.65";
     const DATA_VERSION = 18;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -5979,6 +5979,60 @@ let PRODUCT_LIBRARY = {
       }
     }
     
+    // ========== 一键录入链接（v2.4.65） ==========
+    // 助手识别截图后生成：https://<站点>/?entry=cmd&c=<encodeURIComponent(文字命令)>
+    // 仅放行白名单本地命令，避免 URL 触发重建配餐/云同步等副作用；写入前二次确认。
+    function summarizeEntryCmd(cmd) {
+      if (!cmd || cmd.type !== 'record_body') return '（非体测命令）';
+      const e = cmd.extra || {};
+      const lines = [];
+      if (cmd.weight != null) lines.push('体重 ' + cmd.weight + ' kg');
+      if (cmd.bodyFat != null) lines.push('体脂率 ' + cmd.bodyFat + ' %');
+      const map = [
+        ['bmi', 'BMI', ''], ['bmr', '基础代谢', ' kcal'], ['muscle', '肌肉', ' kg'],
+        ['visceralFat', '内脏脂肪', ' 级'], ['subcutaneousFat', '皮下脂肪', ' %'],
+        ['protein', '蛋白质', ' %'], ['muscleRate', '骨骼肌率', ' %'],
+        ['leanMass', '去脂体重', ' kg'], ['water', '水分', ' %'], ['boneMass', '骨量', ' kg'],
+        ['bodyScore', '身体得分', ' 分'], ['bodyAge', '身体年龄', ' 岁']
+      ];
+      map.forEach(function (pair) { if (e[pair[0]] != null) lines.push(pair[1] + ' ' + e[pair[0]] + pair[2]); });
+      return lines.join('\n');
+    }
+
+    async function handleEntryParams() {
+      try {
+        const q = new URLSearchParams(location.search || '');
+        const entry = q.get('entry');
+        if (!entry) return;
+        const raw = q.get('c') || q.get('d') || '';
+        // 先清除地址栏参数，避免刷新/后退重复触发
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        if (entry !== 'cmd' || !raw) { alert('录入链接无效：缺少命令参数 c。'); return; }
+        const cmd = parseCommand(raw);
+        const ALLOW = ['record_body']; // v2.4.65 仅开放体测本地录入；训练/睡眠等后续按需加入
+        if (!cmd || ALLOW.indexOf(cmd.type) === -1) {
+          alert('该录入链接仅支持体测记录，已拒绝执行（类型：' + (cmd && cmd.type) + '）。');
+          return;
+        }
+        const summary = summarizeEntryCmd(cmd);
+        if (!window.confirm('将把以下体测数据写入本设备浏览器：\n\n' + summary + '\n\n确认写入？')) {
+          addMessage('assistant', '已取消链接录入，未写入数据。');
+          return;
+        }
+        const r = await executeCommand(cmd);
+        if (r && r.success) {
+          addMessage('assistant', '✅ 已通过录入链接写入：\n' + (r.message || '') + '\n\n数据保存在本设备浏览器，可在「看板」查看；若配置了 GitHub 云同步会自动备份。');
+          try { renderDashboard(); renderTrainingView(); renderDietView(); } catch (e) {}
+          switchView('dashboard');
+        } else {
+          alert('录入失败：' + ((r && r.message) || '未知错误'));
+        }
+      } catch (e) {
+        console.error('handleEntryParams 失败', e);
+        alert('录入链接处理异常：' + ((e && e.message) || e));
+      }
+    }
+
     // ========== 初始化 ==========
     function renderChatHistory() {
       const hist = appData.chatHistory || [];
@@ -6010,6 +6064,8 @@ let PRODUCT_LIBRARY = {
       [renderDashboard, renderTrainingView, renderDietView, renderSettingsView].forEach(function (fn) {
         try { fn(); } catch (e) { console.error('视图渲染失败(已隔离，不影响其他功能)', e); }
       });
+      // v2.4.65：一键录入链接（?entry=cmd&c=...）——助手在对话里生成链接，用户点开确认即写入，绕开手机端失效的AI图片识别
+      handleEntryParams();
       
       document.getElementById('chat-input').addEventListener('keydown', function(e) {
         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
