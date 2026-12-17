@@ -390,7 +390,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.67";
+    const VERSION = "2.4.68";
     const DATA_VERSION = 18;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -3815,6 +3815,7 @@ let PRODUCT_LIBRARY = {
               carbsPer100: np.carbs || 0, fatPer100: np.fat || 0,
               price: p.perPrice || p.price || 0,
               unit: p.unit || "500g", storage: p.storage || "常温",
+              edibleRatio: EDIBLE_RATIO[newName] || p.edibleRatio || 1,   // v2.4.68：补可食部折算，否则带骨/含冰衣食材被当成纯肉，蛋白虚高
               fromProduct: true
             };
           }
