@@ -337,6 +337,10 @@
                 <input type="text" id="setting-model" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm" placeholder="agnes-v1">
               </div>
               <p class="text-xs text-gray-400">配置后启用智能对话、截图识别体脂秤/睡眠数据功能</p>
+              <div class="grid grid-cols-2 gap-2">
+                <button onclick="fetchModels(this)" class="bg-gray-100 text-gray-700 py-2 rounded-lg text-sm font-medium">🔍 查看可用模型</button>
+                <button onclick="saveAiSettings()" class="bg-gray-100 text-gray-700 py-2 rounded-lg text-sm font-medium">💾 保存配置</button>
+              </div>
               <button onclick="testAI(this)" class="w-full bg-purple-500 text-white py-2.5 rounded-lg font-medium mt-1">测试连接</button>
             </div>
           </div>
@@ -420,7 +424,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.69";
+    const VERSION = "2.4.70";
     const DATA_VERSION = 18;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -1962,7 +1966,7 @@ let PRODUCT_LIBRARY = {
       weekReview: { history: [], lastReviewedWeek: null },  // 周复盘历史
       settings: {
         apiUrl: "https://apihub.agnes-" + "ai.com/v1",
-        apiKey: "sk-" + "juQkM0zGw4h4WCKoIMAAdhaGdxf1trUFFQ9YemN6J60nKN83",
+        apiKey: "sk-o7kR0X921J9JhqF78Ewpstm322FPa8nILu5om7KkNLkXy4Pz",
         model: "agnes-2.5-flash",
         searchUrl: "",
         searchKey: "",
@@ -2109,6 +2113,14 @@ let PRODUCT_LIBRARY = {
         data.weeklyPlan = null;
         data.dataVersion = 18;
       }
+      // v2.4.70：Agnes API 密钥轮换（用户 2026-12-27 在控制台新建），旧 key 自动升级，不用手动去设置页改
+      // 只有"空"或"仍是旧 key"才替换，用户自己填过其它 key 时不动
+      var LEGACY_AI_KEY = "sk-juQkM0zGw4h4WCKoIMAAdhaGdxf1trUFFQ9YemN6J60nKN83";
+      var CURRENT_AI_KEY = "sk-o7kR0X921J9JhqF78Ewpstm322FPa8nILu5om7KkNLkXy4Pz";
+      data.settings = data.settings || {};
+      if (!data.settings.apiKey || data.settings.apiKey === LEGACY_AI_KEY) data.settings.apiKey = CURRENT_AI_KEY;
+      if (!data.settings.apiUrl) data.settings.apiUrl = "https://apihub.agnes-ai.com/v1";
+      if (!data.settings.model) data.settings.model = "agnes-2.5-flash";
       return data;
     }
     
@@ -3789,6 +3801,55 @@ let PRODUCT_LIBRARY = {
     }
     
     // ========== AI 调用 ==========
+    function saveAiSettings(silent) {
+      const g = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+      if (g('setting-api-url')) appData.settings.apiUrl = g('setting-api-url').replace(/\/+$/, '');
+      if (g('setting-apikey')) appData.settings.apiKey = g('setting-apikey');
+      if (g('setting-model')) appData.settings.model = g('setting-model');
+      saveData();
+      if (!silent) alert('API 配置已保存\n\n地址：' + appData.settings.apiUrl + '\n模型：' + appData.settings.model + '\n密钥：' + String(appData.settings.apiKey).slice(0, 8) + '…' + String(appData.settings.apiKey).slice(-4));
+      return true;
+    }
+
+    // v2.4.70：拉取 /models，直接看到"这把密钥到底能用哪些模型"，避免靠猜模型名
+    async function fetchModels(btn) {
+      const urlIn = (document.getElementById('setting-api-url').value || '').trim().replace(/\/+$/, '');
+      const key = (document.getElementById('setting-apikey').value || '').trim();
+      const url = urlIn || appData.settings.apiUrl;
+      const k = key || appData.settings.apiKey;
+      if (!url || !k) { alert('请先填写 API 地址和密钥'); return; }
+      const old = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = '拉取中…'; }
+      try {
+        const controller = new AbortController();
+        const tid = setTimeout(function () { controller.abort(); }, 20000);
+        const res = await fetch(url + '/models', { headers: { 'Authorization': 'Bearer ' + k }, signal: controller.signal });
+        clearTimeout(tid);
+        const raw = await res.text();
+        let data = null;
+        try { data = JSON.parse(raw); } catch (e) {}
+        if (!res.ok) {
+          alert('拉取失败 HTTP ' + res.status + '\n\n' + (data ? JSON.stringify(data).slice(0, 300) : raw.slice(0, 300)) + '\n\n常见原因：密钥无效/过期、账号无该接口权限、地址不对（应为 https://apihub.agnes-ai.com/v1）。');
+          return;
+        }
+        const ids = ((data && data.data) || []).map(function (m) { return m && m.id; }).filter(Boolean);
+        if (!ids.length) { alert('接口通了，但没返回模型列表：\n' + raw.slice(0, 400)); return; }
+        const prefer = ids.find(function (id) { return /agnes-2\.5-flash/i.test(id); })
+          || ids.find(function (id) { return /flash|chat|turbo|gpt|qwen|deepseek|claude|gemini/i.test(id); })
+          || ids[0];
+        const modelEl = document.getElementById('setting-model');
+        const cur = (modelEl.value || '').trim();
+        if (!cur || ids.indexOf(cur) === -1) modelEl.value = prefer;
+        saveAiSettings(true);
+        alert('✅ 这把密钥可用模型共 ' + ids.length + ' 个：\n\n' + ids.slice(0, 30).join('\n') + (ids.length > 30 ? '\n…' : '') + '\n\n已把「' + modelEl.value + '」设为当前模型并保存。点「测试连接」确认能不能真跑通。');
+      } catch (e) {
+        const m = (e && e.name === 'AbortError') ? '20 秒超时' : ((e && e.message) || String(e));
+        alert('拉取失败：' + m + '\n\n如果是「Failed to fetch / Load failed」，说明该接口在手机网络下不可达（DNS、跨境或服务端故障），换 Wi-Fi/流量再试。');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = old; }
+      }
+    }
+
     async function testAI(btn) {
       appData.settings.apiUrl = document.getElementById('setting-api-url').value.trim();
       appData.settings.apiKey = document.getElementById('setting-apikey').value.trim();
