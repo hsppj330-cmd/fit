@@ -101,6 +101,7 @@
             <div class="w-full bg-gray-100 rounded-full h-2.5">
               <div id="dash-progress-bar" class="bg-gradient-to-r from-blue-500 to-purple-500 h-2.5 rounded-full" style="width: 0%"></div>
             </div>
+            <p class="text-xs text-gray-400 mt-1" id="dash-progress-note">--</p>
           </div>
 
           <!-- 身体成分（Keep 体脂秤全量） -->
@@ -375,7 +376,7 @@
                 <p>⚠️ Token 仅保存在本机浏览器，请勿发给任何人</p>
               </div>
               <button onclick="initKnowledgeBase()" class="w-full bg-green-500 text-white py-2.5 rounded-lg font-medium mt-1">初始化云端知识库</button>
-              <button onclick="syncFromCloud()" class="w-full border border-gray-200 py-2.5 rounded-lg text-sm font-medium">从云端同步</button>
+              <button onclick="syncFromCloud(false)" class="w-full border border-gray-200 py-2.5 rounded-lg text-sm font-medium">从云端同步</button>
             </div>
           </div>
           
@@ -425,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.71";
+    const VERSION = "2.4.72";
     const DATA_VERSION = 18;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2308,10 +2309,10 @@ let PRODUCT_LIBRARY = {
       return Object.assign({}, JSON.parse(JSON.stringify(DEFAULT_INGREDIENT_PRICES)), cloud || {});
     }
     
-    async function syncFromCloud() {
+    async function syncFromCloud(silent) {
       const tokenInput = document.getElementById('setting-git-token');
       if (tokenInput) { appData.settings.gitToken = tokenInput.value.trim(); saveData(); }
-      addMessage("assistant", "🔄 正在从云端同步知识库...");
+      if (!silent) addMessage("assistant", "🔄 正在从云端同步知识库...");
       
       const data = await gistGetAll();
       if (data) {
@@ -2347,10 +2348,10 @@ let PRODUCT_LIBRARY = {
         
         renderTrainingView();
         renderDietView();
-        addMessage("assistant", "✅ 同步完成！已加载最新云端知识库。");
+        if (!silent) addMessage("assistant", "✅ 同步完成！已加载最新云端知识库。");
         updateSyncStatus("cloud");
       } else {
-        addMessage("assistant", "⚠️ 同步失败：请先点「初始化云端知识库」，或检查 Token。");
+        if (!silent) addMessage("assistant", "⚠️ 同步失败：请先点「初始化云端知识库」，或检查 Token。");
         updateSyncStatus("local");
       }
     }
@@ -2412,6 +2413,12 @@ let PRODUCT_LIBRARY = {
     function getTodayPlanMacros() {
       const dayName = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][new Date().getDay()];
       const plan = appData.weeklyPlan;
+      const todayType = getTodayType();
+      // v2.4.72：计划里的当天类型与日历实际类型不一致（顺延训练/单日切换后没重建配餐）时，
+      // 不能继续用计划里的旧克数，否则"目标热量"会和真实训练日/休息日错配，直接按日历口径重算。
+      if (plan && plan.days && plan.days[dayName] && plan.days[dayName].meals && plan.days[dayName].dayType !== todayType) {
+        return computeDayMacros(todayType);
+      }
       if (plan && plan.days && plan.days[dayName] && plan.days[dayName].meals) {
         const meals = plan.days[dayName].meals;
         const sum = ['breakfast', 'lunch', 'dinner', 'postWorkout'].reduce((a, k) => {
@@ -2600,7 +2607,7 @@ let PRODUCT_LIBRARY = {
     
     // v2.2.5 体脂秤打卡：看板按钮 → 引导发截图（AI 识别全量身体成分后自动记录+云备份）
     function openBodyCheckin() {
-      addMessage("assistant", "📤 请直接发送你的体脂秤截图（Keep 截图即可）。\n\n我会自动识别全部身体成分数据：体重 / 体脂 / BMI / 基础代谢 / 肌肉量 / 内脏脂肪 / 皮下脂肪 / 蛋白质 / 骨骼肌率 / 去脂体重 / 水分 / 骨量 / 身体得分 / 身体年龄，并完成记录 + 云端备份 + 看板更新。\n\n（不想发截图也可以直接说：体重66.2kg体脂19.9%）");
+      addMessage("assistant", "📤 请直接发送你的体脂秤截图（Keep 截图即可）。\n\n我会自动识别全部身体成分数据：体重 / 体脂 / BMI / 基础代谢 / 肌肉量 / 内脏脂肪 / 皮下脂肪 / 蛋白质 / 骨骼肌率 / 去脂体重 / 水分 / 骨量 / 身体得分 / 身体年龄，并完成记录 + 云端备份 + 看板更新。\n\n（不想发截图也可以直接说：体重" + appData.profile.weight + "kg体脂" + appData.profile.bodyFat + "%）");
       switchView('chat');
     }
 
@@ -3135,10 +3142,18 @@ let PRODUCT_LIBRARY = {
     // 周复盘：体重反馈 → 调整下周碳水（新体重重算）
     function reviewWeekly() {
       const plan = appData.weeklyPlan;
-      const startWeight = plan && plan.weekStartWeight ? plan.weekStartWeight : appData.profile.weight;
+      const weekStart = plan ? plan.weekStart : getMonday();
+      // v2.4.72 修复：周起点体重优先取「本周最早的体测记录」。
+      // 原来直接读 plan.weekStartWeight，只要中途因新体重重算过配餐，起点就被重置成"今天"，
+      // delta≈0 → 被判定"下降不明显"→ 再砍15g碳水，形成越砍越慢的螺旋。
+      const wkRecs = (appData.bodyRecords || []).filter(r => r.date >= weekStart && r.weight !== undefined).slice().sort((a, b) => a.date < b.date ? -1 : 1);
+      let startWeight;
+      if (wkRecs.length >= 2) startWeight = wkRecs[0].weight;
+      else if (plan && plan.weekStartWeight) startWeight = plan.weekStartWeight;
+      else if (wkRecs.length === 1) startWeight = wkRecs[0].weight;
+      else startWeight = appData.profile.weight;
       const currentWeight = appData.profile.weight;
       const delta = Math.round((currentWeight - startWeight) * 100) / 100;
-      const weekStart = plan ? plan.weekStart : getMonday();
       const trainingCount = (appData.trainingRecords || []).filter(r => r.date >= weekStart).length;
       const bodyCount = (appData.bodyRecords || []).filter(r => r.date >= weekStart).length;
       // v2.2.4 本周体脂变化（体脂秤打卡数据）
@@ -3162,7 +3177,10 @@ let PRODUCT_LIBRARY = {
       const avgKcal = wkDays ? Math.round(wkKcal / wkDays) : null;
       const avgProtein = wkDays ? Math.round(wkProtein / wkDays) : null;
       let action, carbsAdjust = 0;
-      if (delta <= -0.7) { action = "下降过快（约1%+/周，警惕掉肌肉）"; carbsAdjust = 15; }
+      // v2.4.72：本周体测不足2次时不砍碳水（单点数据无法判断趋势，避免误判后越吃越少）
+      const insufficient = (wkRecs.length < 2 && Math.abs(delta) < 0.15);
+      if (insufficient) { action = "本周体测不足2次，趋势待确认（暂不调碳水）"; carbsAdjust = 0; }
+      else if (delta <= -0.7) { action = "下降过快（约1%+/周，警惕掉肌肉）"; carbsAdjust = 15; }
       else if (delta <= -0.5) { action = "下降良好"; carbsAdjust = 0; }
       else if (delta <= 0.2) { action = "下降不明显或持平"; carbsAdjust = -15; }
       else { action = "体重上升"; carbsAdjust = -25; }
@@ -4332,8 +4350,8 @@ let PRODUCT_LIBRARY = {
 - 今日热量目标：${target}大卡（谭师按运动量定，训练日高碳/休息日低碳）
 - 今日已摄入：${Math.round(daily.calories)}大卡
 - 每日蛋白目标：${getTodayProteinTarget()}g
-- 估算每日消耗TDEE：约 ${Math.round(appData.profile.bmr * 1.45)} 大卡（BMR×1.45，含训练）
-- 由此实际热量缺口：约 ${Math.max(0, Math.round(appData.profile.bmr * 1.45 - target))} 大卡（温和缺口200-300为佳，超350注意保肌）
+- 估算今日消耗TDEE：约 ${getTodayTDEE()} 大卡（BMR×活动系数${(appData.profile.activityFactor || 1.2)}${(getTodayType() === 'rest' ? '' : ' + Keep 力量预览消耗')}，与配餐同一口径；已停跳绳）
+- 由此今日实际热量缺口：约 ${Math.max(0, getTodayTDEE() - target)} 大卡（当前阶段安全区 300-500，超 550 优先加碳水而不是继续压热量）
 - 缺口参考字段：${appData.profile.calorieDeficit}大卡（用户可调，实际缺口以TDEE-目标为准）${appData.profile.latestBodyComp ? `\n- 最近体测（${appData.profile.latestBodyComp.date}）：BMI ${appData.profile.latestBodyComp.bmi || '-'}，骨骼肌率 ${appData.profile.latestBodyComp.muscleRate || '-'}%，内脏脂肪 ${appData.profile.latestBodyComp.visceralFat || '-'}，水分 ${appData.profile.latestBodyComp.water || '-'}%，骨量 ${appData.profile.latestBodyComp.boneMass || '-'}kg，身体年龄 ${appData.profile.latestBodyComp.bodyAge || '-'}岁` : ''}
 
 【配餐模式 v2：周节点循环】
@@ -4584,10 +4602,17 @@ let PRODUCT_LIBRARY = {
         baEl.innerHTML = '<div class="flex gap-2"><button class="text-xs bg-cyan-500 text-white px-3 py-1.5 rounded-lg" onclick="openBodyCheckin()">📤 发截图打卡</button><button class="text-xs bg-gray-100 text-gray-600 px-3 py-1.5 rounded-lg" onclick="toggleManualBodyForm(true)">✍️ 手动录入</button></div>';
       }
       
-      const startFat = 25;
-      const progress = Math.min(100, Math.max(0, ((startFat - appData.profile.bodyFat) / (startFat - appData.profile.targetBodyFat)) * 100));
+      // v2.4.72 修复：进度起点原为硬编码 25%，导致减脂进度虚高（实际起点约16~20%）。
+      // 改为取最早一条体测的体脂率当起点；无历史时回退 25。
+      const fatRecs = (appData.bodyRecords || []).filter(r => r.bodyFat !== undefined).slice().sort((a, b) => a.date < b.date ? -1 : 1);
+      const startFat = fatRecs.length ? fatRecs[0].bodyFat : 25;
+      const targetFat = appData.profile.targetBodyFat || 13;
+      const curFat = appData.profile.bodyFat;
+      const progress = (startFat > targetFat) ? Math.min(100, Math.max(0, ((startFat - curFat) / (startFat - targetFat)) * 100)) : 0;
       document.getElementById('dash-progress-text').textContent = Math.round(progress) + '%';
       document.getElementById('dash-progress-bar').style.width = progress + '%';
+      const pn = document.getElementById('dash-progress-note');
+      if (pn) pn.textContent = startFat + '% → ' + targetFat + '%（当前 ' + curFat + '%，还需 ' + Math.max(0, Math.round((curFat - targetFat) * 10) / 10) + ' 个点）';
       
       // v2：周循环从周一开始
       const today = new Date();
@@ -5507,10 +5532,15 @@ let PRODUCT_LIBRARY = {
     function renderDailyDiet() {
       const today = getTodayStr();
       const dayName = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][new Date().getDay()];
-      const dayPlan = appData.weeklyPlan && appData.weeklyPlan.days ? appData.weeklyPlan.days[dayName] : null;
+      let dayPlan = appData.weeklyPlan && appData.weeklyPlan.days ? appData.weeklyPlan.days[dayName] : null;
       const dow = new Date().getDay();
       // v2.4.47：每日饮食类型统一走偏移模板/单日覆盖
-      const dayType = getPlannedTypeForDOW(dow || 7);
+      const dayType = getTodayType();
+      // v2.4.72：计划类型与日历类型不一致时现场重算当天餐次，避免"标题写休息日、克数是训练日"
+      if (dayPlan && dayPlan.dayType !== dayType) {
+        const dm = computeDayMacros(dayType);
+        dayPlan = { dayType: dayType, macros: dm, meals: splitDayIntoMeals(dm, dayType) };
+      }
       // v2.2.6：目标 = 当天配餐实际宏量（含练后餐），与「吃满配餐」完全一致
       const target = getTodayPlanMacros();
       const daily = calculateDailyIntake(today);
@@ -6397,7 +6427,7 @@ let PRODUCT_LIBRARY = {
       
       if (appData.settings.gitToken) {
         updateSyncStatus("cloud");
-        syncFromCloud().catch(() => {});
+        syncFromCloud(true).catch(() => {});
       }
       
       if (appData.bodyRecords.length === 0 && Object.keys(appData.foodRecords).length === 0) {
