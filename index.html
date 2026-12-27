@@ -121,6 +121,36 @@
             </div>
             <p class="text-xs text-gray-400" id="dash-checkin-note">每天早上称重并记录（体重/体脂/骨骼肌等）→ 自动云端备份 → 周末复盘自动调取</p>
             <div class="mt-2" id="dash-checkin-btn-area"></div>
+            <!-- v2.4.69：手动录入（不依赖 AI/网络，图片识别失败时的唯一必要通道） -->
+            <div id="manual-body-form" class="hidden mt-3 pt-3 border-t border-gray-100">
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs text-gray-500">日期</label>
+                  <input type="date" id="mb-date" class="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded-lg text-sm">
+                </div>
+                <div>
+                  <label class="text-xs text-gray-500">体重 kg</label>
+                  <input type="number" step="0.01" inputmode="decimal" id="mb-weight" class="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded-lg text-sm" placeholder="59.10">
+                </div>
+                <div>
+                  <label class="text-xs text-gray-500">体脂率 %</label>
+                  <input type="number" step="0.1" inputmode="decimal" id="mb-fat" class="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded-lg text-sm" placeholder="15.9">
+                </div>
+                <div>
+                  <label class="text-xs text-gray-500">肌肉量 kg</label>
+                  <input type="number" step="0.1" inputmode="decimal" id="mb-muscle" class="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded-lg text-sm" placeholder="47.3">
+                </div>
+                <div class="col-span-2">
+                  <label class="text-xs text-gray-500">基础代谢 kcal（不填则按体重公式估算）</label>
+                  <input type="number" inputmode="numeric" id="mb-bmr" class="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded-lg text-sm" placeholder="1359">
+                </div>
+              </div>
+              <div class="flex gap-2 mt-2">
+                <button class="flex-1 bg-cyan-500 text-white text-sm py-2 rounded-lg" onclick="submitManualBody()">保存并更新看板</button>
+                <button class="px-3 bg-gray-100 text-gray-500 text-sm py-2 rounded-lg" onclick="toggleManualBodyForm(false)">取消</button>
+              </div>
+              <p class="text-xs text-gray-400 mt-2">只填体重也能存；同一天重复录入会覆盖当天旧记录。</p>
+            </div>
           </div>
           
           <div class="bg-white rounded-2xl p-4 shadow-sm">
@@ -390,7 +420,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.68";
+    const VERSION = "2.4.69";
     const DATA_VERSION = 18;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2479,9 +2509,25 @@ let PRODUCT_LIBRARY = {
         return { success: false, message: "数据不在合理范围（体重30-200kg / 体脂3-60%），疑似误识别，已拒绝写入。请确认为体脂秤截图后重试，或直接说「体重66kg体脂20.2%」" };
       }
       const today = getTodayStr();
-      const record = { date: today };
-      if (weight) { appData.profile.weight = weight; record.weight = weight; }
-      if (bodyFat) { appData.profile.bodyFat = bodyFat; record.bodyFat = bodyFat; }
+      // v2.4.69：支持补录历史日期（extra.date），同日重复打卡覆盖当天记录，不再堆重复行
+      let dateStr = today;
+      if (extra.date) {
+        const dm = String(extra.date).match(/^(\d{4})[-\/\.](\d{1,2})[-\/\.](\d{1,2})$/);
+        if (dm) {
+          const d = new Date(parseInt(dm[1], 10), parseInt(dm[2], 10) - 1, parseInt(dm[3], 10));
+          if (!isNaN(d.getTime())) {
+            const ds = toLocalStr(d);
+            if (ds > today) return { success: false, message: '日期 ' + ds + ' 在未来，已拒绝写入。请检查日期后再存。' };
+            dateStr = ds;
+          }
+        }
+      }
+      let record = (appData.bodyRecords || []).find(r => r.date === dateStr);
+      const isNewDay = !record;
+      if (!record) { record = { date: dateStr }; appData.bodyRecords.push(record); }
+      const wroteWeight = weight !== undefined, wroteFat = bodyFat !== undefined;
+      if (wroteWeight) record.weight = weight;
+      if (wroteFat) record.bodyFat = bodyFat;
       // 身体成分扩展字段（Keep 体脂秤全量）
       const fields = ['bmi','bmr','muscle','visceralFat','subcutaneousFat','protein','muscleRate','leanMass','water','boneMass','bodyScore','bodyAge'];
       const fieldRange = { bmi: [10,60], bmr: [800,3000], muscle: [10,100], visceralFat: [1,30], subcutaneousFat: [3,60], protein: [3,30], muscleRate: [10,60], leanMass: [20,150], water: [30,80], boneMass: [1,10], bodyScore: [30,100], bodyAge: [10,100] };
@@ -2493,34 +2539,49 @@ let PRODUCT_LIBRARY = {
           else console.warn('recordBodyData 丢弃不合理', f, extra[f]);
         }
       });
-      // 基础代谢：优先实测值（Keep），其次公式估算
-      if (record.bmr) {
-        appData.profile.bmr = Math.round(record.bmr);
-      } else if (weight) {
-        appData.profile.bmr = Math.round(88.362 + (13.397 * weight) + (4.799 * (appData.profile.height || 175)) - (5.677 * (appData.profile.age || 25)));
+      // 按日期排序，保证末位=最新一次（补录旧日期时不会把个人参数回退）
+      appData.bodyRecords.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+      const latestRec = appData.bodyRecords[appData.bodyRecords.length - 1] || record;
+      const isLatest = latestRec.date === dateStr;
+      if (isLatest) {
+        if (record.weight !== undefined) appData.profile.weight = record.weight;
+        if (record.bodyFat !== undefined) appData.profile.bodyFat = record.bodyFat;
+        // 基础代谢：优先实测值（Keep），其次公式估算
+        if (record.bmr) {
+          appData.profile.bmr = Math.round(record.bmr);
+        } else if (record.weight !== undefined) {
+          appData.profile.bmr = Math.round(88.362 + (13.397 * record.weight) + (4.799 * (appData.profile.height || 175)) - (5.677 * (appData.profile.age || 25)));
+        }
+        // 保存最近一次身体成分（供 AI 上下文与看板），缺失字段沿用上次
+        const prev = appData.profile.latestBodyComp || {};
+        const pick = (k, fb) => (record[k] !== undefined ? record[k] : (prev[k] !== undefined ? prev[k] : fb));
+        appData.profile.latestBodyComp = {
+          date: record.date,
+          weight: pick('weight', appData.profile.weight),
+          bodyFat: pick('bodyFat', appData.profile.bodyFat),
+          bmi: pick('bmi'), bmr: pick('bmr', appData.profile.bmr),
+          muscle: pick('muscle'), visceralFat: pick('visceralFat'),
+          subcutaneousFat: pick('subcutaneousFat'), protein: pick('protein'),
+          muscleRate: pick('muscleRate'), leanMass: pick('leanMass'),
+          water: pick('water'), boneMass: pick('boneMass'),
+          bodyScore: pick('bodyScore'), bodyAge: pick('bodyAge')
+        };
       }
-      // 保存最近一次身体成分（供 AI 上下文与看板）
-      appData.profile.latestBodyComp = {
-        date: today,
-        weight: record.weight || appData.profile.weight,
-        bodyFat: (record.bodyFat !== undefined) ? record.bodyFat : appData.profile.bodyFat,
-        bmi: record.bmi, bmr: appData.profile.bmr,
-        muscle: record.muscle, visceralFat: record.visceralFat,
-        subcutaneousFat: record.subcutaneousFat, protein: record.protein,
-        muscleRate: record.muscleRate, leanMass: record.leanMass,
-        water: record.water, boneMass: record.boneMass,
-        bodyScore: record.bodyScore, bodyAge: record.bodyAge
-      };
-      appData.bodyRecords.push(record);
       saveData();
       // v2.2.4 体脂秤打卡自动云端备份（静默失败，不打断打卡）
       if (appData.settings.gitToken) { gistPutAll()['catch'](function() {}); }
-      let msg = `已记录：体重${record.weight || appData.profile.weight}kg`;
-      if (record.bodyFat !== undefined) msg += `，体脂${record.bodyFat}%`;
-      if (record.bmi !== undefined) msg += `，BMI ${record.bmi}`;
-      if (record.bmr) msg += `，基础代谢${record.bmr}大卡`;
-      if (record.visceralFat !== undefined) msg += `，内脏脂肪${record.visceralFat}`;
-      if (record.water !== undefined) msg += `，水分${record.water}%`;
+      // v2.4.69：提示只报本次真实写入的字段，绝不把"上次体重"写成"已记录体重"
+      const parts = [];
+      if (wroteWeight) parts.push('体重' + record.weight + 'kg');
+      if (wroteFat) parts.push('体脂' + record.bodyFat + '%');
+      if (record.bmi !== undefined) parts.push('BMI ' + record.bmi);
+      if (record.bmr) parts.push('基础代谢' + record.bmr + '大卡');
+      if (record.muscle !== undefined) parts.push('肌肉' + record.muscle + 'kg');
+      if (record.visceralFat !== undefined) parts.push('内脏脂肪' + record.visceralFat);
+      if (record.water !== undefined) parts.push('水分' + record.water + '%');
+      if (!parts.length) return { success: false, message: '本次没有任何可写入的体测字段，已忽略。' };
+      let msg = '已记录（' + (dateStr === today ? '今天' : dateStr) + (isNewDay ? '' : '，覆盖当日旧记录') + '）：' + parts.join('、');
+      if (!wroteWeight) msg += '\n⚠️ 本次没识别到体重，个人体重仍是上次的 ' + appData.profile.weight + 'kg。要改体重请单独发「体重59.10」或在看板点「手动录入」。';
       return { success: true, message: msg };
     }
     
@@ -2528,6 +2589,46 @@ let PRODUCT_LIBRARY = {
     function openBodyCheckin() {
       addMessage("assistant", "📤 请直接发送你的体脂秤截图（Keep 截图即可）。\n\n我会自动识别全部身体成分数据：体重 / 体脂 / BMI / 基础代谢 / 肌肉量 / 内脏脂肪 / 皮下脂肪 / 蛋白质 / 骨骼肌率 / 去脂体重 / 水分 / 骨量 / 身体得分 / 身体年龄，并完成记录 + 云端备份 + 看板更新。\n\n（不想发截图也可以直接说：体重66.2kg体脂19.9%）");
       switchView('chat');
+    }
+
+    // ========== v2.4.69：手动录入体测（无网络/无API也能用，图片识别挂掉时的主通道） ==========
+    function toggleManualBodyForm(show) {
+      const el = document.getElementById('manual-body-form');
+      if (!el) return;
+      const willShow = (show === undefined) ? el.classList.contains('hidden') : !!show;
+      if (willShow) {
+        el.classList.remove('hidden');
+        const d = document.getElementById('mb-date');
+        if (d && !d.value) d.value = getTodayStr();
+        const w = document.getElementById('mb-weight');
+        if (w && !w.value && appData.profile.weight) w.value = appData.profile.weight;
+      } else {
+        el.classList.add('hidden');
+      }
+    }
+
+    function submitManualBody() {
+      const val = (id) => { const el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; };
+      const w = val('mb-weight'), f = val('mb-fat'), mu = val('mb-muscle'), bmr = val('mb-bmr'), d = val('mb-date');
+      if (!w && !f) { alert('请至少填写体重或体脂率'); return; }
+      const extra = {};
+      if (mu) extra.muscle = parseFloat(mu);
+      if (bmr) extra.bmr = parseFloat(bmr);
+      if (d) extra.date = d;
+      const r = recordBodyData(w ? parseFloat(w) : null, f ? parseFloat(f) : null, extra);
+      if (!r || !r.success) { alert((r && r.message) || '写入失败'); return; }
+      alert(r.message);
+      ['mb-weight', 'mb-fat', 'mb-muscle', 'mb-bmr'].forEach(function (id) { const el = document.getElementById(id); if (el) el.value = ''; });
+      toggleManualBodyForm(false);
+      try { renderDashboard(); renderDietView(); } catch (e) { console.error(e); }
+      // 体测写入不自动重建配餐（遵守既有约定），由用户明确选择
+      if (confirm('体测已更新。\n\n是否按新体重重算本周配餐？\n确定=重算（克数跟着变）　取消=保持现有配餐')) {
+        try {
+          generateWeeklyPlanV2();
+          renderDietView(); renderDashboard();
+          alert('已按最新体重重算本周配餐，去「饮食 → 本周配餐」查看新的熟重克数。');
+        } catch (e) { alert('重算失败：' + ((e && e.message) || e)); }
+      }
     }
     
     function recordSleep(hours) {
@@ -3335,7 +3436,61 @@ let PRODUCT_LIBRARY = {
     }
     
     // ========== 对话指令引擎 ==========
+    // v2.4.69：全角→半角归一（手机输入法常输出全角数字/冒号/小数点，导致体测数字解析全失败）
+    function normalizeCmdText(s) {
+      if (!s) return '';
+      return String(s)
+        .replace(/[\uFF10-\uFF19]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+        .replace(/\uFF1A/g, ':').replace(/[\uFF0E\u3002]/g, '.').replace(/\uFF05/g, '%').replace(/\uFF0C/g, ',');
+    }
+
+    // v2.4.69：机器可读的体测命令（一键录入链接专用，比自然语言稳，不受全角/空格/语序影响）
+    // 例：record_body weight:59.10 body_fat:15.9 muscle:47.3 bmr:1359 date:2026-12-26
+    var BODY_KV_MAP = {
+      weight: 'weight', w: 'weight', '体重': 'weight',
+      body_fat: 'bodyFat', bodyfat: 'bodyFat', fat: 'bodyFat', '体脂': 'bodyFat', '体脂率': 'bodyFat',
+      bmi: 'bmi', bmr: 'bmr', '基础代谢': 'bmr',
+      muscle: 'muscle', '肌肉': 'muscle', '肌肉量': 'muscle', muscle_mass: 'muscle',
+      visceral_fat: 'visceralFat', '内脏脂肪': 'visceralFat',
+      subcutaneous_fat: 'subcutaneousFat', '皮下脂肪': 'subcutaneousFat',
+      protein: 'protein', '蛋白质': 'protein',
+      muscle_rate: 'muscleRate', '骨骼肌率': 'muscleRate',
+      lean_mass: 'leanMass', '去脂体重': 'leanMass',
+      water: 'water', '水分': 'water',
+      bone_mass: 'boneMass', '骨量': 'boneMass',
+      body_score: 'bodyScore', '身体得分': 'bodyScore',
+      body_age: 'bodyAge', '身体年龄': 'bodyAge'
+    };
+    function parseBodyKvCommand(text) {
+      const t = String(text || '');
+      if (!/record_body/i.test(t) && !/weight\s*[:=]/i.test(t)) return null;
+      const extra = {};
+      let weight = null, bodyFat = null, date = null;
+      const dm = t.match(/(?:date|日期)\s*[:=]\s*(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/i);
+      if (dm) date = dm[1] + '-' + pad2(parseInt(dm[2], 10)) + '-' + pad2(parseInt(dm[3], 10));
+      const re = /([A-Za-z_\u4e00-\u9fa5]+)\s*[:=]\s*(-?[0-9]+(?:\.[0-9]+)?)/g;
+      let m;
+      while ((m = re.exec(t)) !== null) {
+        const keyRaw = m[1].toLowerCase();
+        if (/^(date|日期)$/.test(keyRaw)) continue;
+        const field = BODY_KV_MAP[keyRaw] || BODY_KV_MAP[m[1]];
+        if (!field) continue;
+        const n = parseFloat(m[2]);
+        if (isNaN(n)) continue;
+        if (field === 'weight') weight = n;
+        else if (field === 'bodyFat') bodyFat = n;
+        else extra[field] = n;
+      }
+      if (date) extra.date = date;
+      if (weight === null && bodyFat === null && Object.keys(extra).length === 0) return null;
+      return { type: 'record_body', weight: weight, bodyFat: bodyFat, extra: extra };
+    }
+
     function parseCommand(text) {
+      text = normalizeCmdText(text);
+      // v2.4.69：先认机器可读格式（一键录入链接），再走自然语言
+      const kvBody = parseBodyKvCommand(text);
+      if (kvBody) return kvBody;
       // 疑问句放行：含疑问词的问题（有没有/是否/包含/吗/？/什么/多少等）一律交给 AI 对话回答，不被关键词拦截成"生成/执行"命令
       const isQuestion = /有没有|是否|包含|吗|？|\?|为什么|怎么|怎么样|能不能|可以吗|对吗|合理|什么|多少|哪些|哪个|几倍|是几/.test(text);
       if (text.includes("存入") || text.includes("存起来") || text.includes("保存")) {
@@ -3344,25 +3499,34 @@ let PRODUCT_LIBRARY = {
         }
       }
 
-      // v2.4.64：体脂秤全量字段本地解析（截图AI失败时的文字兜底，含BMR/肌肉/水分等）
-      const weightMatch = text.match(/体重\s*(\d+\.?\d*)\s*kg?/i);
-      const bodyFatMatch = text.match(/体脂(?:率)?\s*(\d+\.?\d*)\s*%?/i);
-      if (weightMatch || bodyFatMatch) {
+      // v2.4.69：体脂秤全量字段本地解析（截图AI失败时的文字兜底，含BMR/肌肉/水分等）
+      // 修复：旧正则 /体重\s*(\d+\.?\d*)\s*kg?/ 里 k 是必写字符，导致「体重59.10体脂15.9」这种不带kg的写法整条匹配失败，
+      //       体重落空后又被写成「沿用上次体重」，看起来像"识别错成61.15"。现在 kg 可省、允许单位在数字前、全角已归一。
+      const NUM1 = '([0-9]+(?:\\.[0-9]+)?)';
+      // 标签后允许最多 8 个非数字字符（空格/冒号/括号/单位），兼容「基础代谢(千卡) 1359」这类写法
+      const numAfter = (label) => { const m = text.match(new RegExp(label + '[^0-9]{0,8}' + NUM1)); return m ? parseFloat(m[1]) : null; };
+      const weightMatch = text.match(new RegExp('(?:体重|晨重|称重|今早称|早上称|空腹)[^0-9]{0,8}' + NUM1, 'i'));
+      const bodyFatMatch = text.match(new RegExp('体脂(?:率)?[^0-9]{0,8}' + NUM1, 'i'));
+      // 只发数字也能记体重（如「59.1kg」「59.10公斤」）
+      const kgOnlyMatch = text.match(new RegExp('^\\s*' + NUM1 + '\\s*(?:kg|公斤|千克)\\s*$', 'i'));
+      if (weightMatch || bodyFatMatch || kgOnlyMatch) {
         const extra = {};
-        const num = (re) => { const m = text.match(re); return m ? parseFloat(m[1]) : null; };
-        const bmi = num(/BMI\s*(\d+\.?\d*)/i); if (bmi !== null) extra.bmi = bmi;
-        const bmr = num(/基础代谢\s*(\d+\.?\d*)/); if (bmr !== null) extra.bmr = bmr;
-        const muscleRate = num(/骨骼肌率\s*(\d+\.?\d*)\s*%?/); if (muscleRate !== null) extra.muscleRate = muscleRate;
-        const muscle = num(/(?:^|[^骨])肌肉(?:量)?\s*(\d+\.?\d*)\s*kg?/); if (muscle !== null) extra.muscle = muscle;
-        const visceralFat = num(/内脏脂肪\s*(\d+\.?\d*)/); if (visceralFat !== null) extra.visceralFat = visceralFat;
-        const subcutaneousFat = num(/皮下脂肪\s*(\d+\.?\d*)\s*%?/); if (subcutaneousFat !== null) extra.subcutaneousFat = subcutaneousFat;
-        const protein = num(/蛋白质\s*(\d+\.?\d*)\s*%?/); if (protein !== null) extra.protein = protein;
-        const leanMass = num(/去脂体重\s*(\d+\.?\d*)\s*kg?/); if (leanMass !== null) extra.leanMass = leanMass;
-        const water = num(/水分\s*(\d+\.?\d*)\s*%?/); if (water !== null) extra.water = water;
-        const boneMass = num(/骨量\s*(\d+\.?\d*)\s*kg?/); if (boneMass !== null) extra.boneMass = boneMass;
-        const bodyScore = num(/身体得分\s*(\d+\.?\d*)/); if (bodyScore !== null) extra.bodyScore = bodyScore;
-        const bodyAge = num(/身体年龄\s*(\d+\.?\d*)\s*岁?/); if (bodyAge !== null) extra.bodyAge = bodyAge;
-        return { type: "record_body", weight: weightMatch ? parseFloat(weightMatch[1]) : null, bodyFat: bodyFatMatch ? parseFloat(bodyFatMatch[1]) : null, extra };
+        const bmi = numAfter('BMI\\s*'); if (bmi !== null) extra.bmi = bmi;
+        const bmr = numAfter('基础代谢'); if (bmr !== null) extra.bmr = bmr;
+        const muscleRate = numAfter('骨骼肌率'); if (muscleRate !== null) extra.muscleRate = muscleRate;
+        const muscle = numAfter('(?:^|[^骨脂])肌肉(?:量)?'); if (muscle !== null) extra.muscle = muscle;
+        const visceralFat = numAfter('内脏脂肪'); if (visceralFat !== null) extra.visceralFat = visceralFat;
+        const subcutaneousFat = numAfter('皮下脂肪'); if (subcutaneousFat !== null) extra.subcutaneousFat = subcutaneousFat;
+        const protein = numAfter('蛋白质'); if (protein !== null) extra.protein = protein;
+        const leanMass = numAfter('去脂体重'); if (leanMass !== null) extra.leanMass = leanMass;
+        const water = numAfter('水分'); if (water !== null) extra.water = water;
+        const boneMass = numAfter('骨量'); if (boneMass !== null) extra.boneMass = boneMass;
+        const bodyScore = numAfter('身体得分'); if (bodyScore !== null) extra.bodyScore = bodyScore;
+        const bodyAge = numAfter('身体年龄'); if (bodyAge !== null) extra.bodyAge = bodyAge;
+        const dm = text.match(/(?:日期|date)\s*[:=]?\s*([0-9]{4})[-\/\.]([0-9]{1,2})[-\/\.]([0-9]{1,2})/i);
+        if (dm) extra.date = dm[1] + '-' + pad2(parseInt(dm[2], 10)) + '-' + pad2(parseInt(dm[3], 10));
+        const wVal = weightMatch ? parseFloat(weightMatch[1]) : (kgOnlyMatch ? parseFloat(kgOnlyMatch[1]) : null);
+        return { type: "record_body", weight: wVal, bodyFat: bodyFatMatch ? parseFloat(bodyFatMatch[1]) : null, extra };
       }
       const sleepMatch = text.match(/睡了\s*(\d+\.?\d*)\s*小时/i);
       if (sleepMatch) return { type: "record_sleep", hours: parseFloat(sleepMatch[1]) };
@@ -4211,7 +4375,7 @@ let PRODUCT_LIBRARY = {
       } catch (e) {
         console.error("AI调用失败", e);
         let msg;
-        if (e && e.name === 'AbortError') msg = `请求超时（${Math.round(timeoutMs / 1000)}秒无响应）：图片识别较慢或网络不稳定，请切换 Wi-Fi/手机流量后点「重试识别」`;
+        if (e && e.name === 'AbortError') msg = `请求超时（${Math.round(timeoutMs / 1000)}秒无响应）：图片识别较慢或网络不稳定。可在看板点「✍️ 手动录入」直接填数字（不依赖网络），或切换 Wi-Fi/手机流量后点「重试识别」`;
         else if (e && /Failed to fetch|Load failed|NetworkError|Network request failed/i.test(e.message || '')) msg = '无法连接 AI 服务（网络中断、跨域拦截或服务不可达），请切换 Wi-Fi/手机流量后重试；文字指令仍可正常记录';
         else msg = (e && e.message) ? e.message : String(e);
         window._aiError = msg;
@@ -4320,12 +4484,12 @@ let PRODUCT_LIBRARY = {
         stEl.textContent = '✅ 今日已打卡';
         stEl.className = 'text-xs font-medium text-green-600';
         ntEl.textContent = '已记录并云端备份，周末说「复盘」自动调取本周数据';
-        baEl.innerHTML = '<button class="text-xs bg-gray-100 text-gray-500 px-3 py-1.5 rounded-lg" onclick="openBodyCheckin()">补录/更新</button>';
+        baEl.innerHTML = '<div class="flex gap-2"><button class="text-xs bg-cyan-500 text-white px-3 py-1.5 rounded-lg" onclick="toggleManualBodyForm(true)">✍️ 手动录入</button><button class="text-xs bg-gray-100 text-gray-500 px-3 py-1.5 rounded-lg" onclick="openBodyCheckin()">补录/更新</button></div>';
       } else {
         stEl.textContent = '⏰ 待打卡';
         stEl.className = 'text-xs font-medium text-orange-500';
-        ntEl.textContent = '每天早上称重 → 发 Keep 体脂秤截图，自动识别全量数据并云端备份 → 周末复盘自动调取';
-        baEl.innerHTML = '<button class="text-xs bg-cyan-500 text-white px-3 py-1.5 rounded-lg" onclick="openBodyCheckin()">📤 发体脂秤截图打卡</button>';
+        ntEl.textContent = '每天早上称重 → 发 Keep 体脂秤截图自动识别；识别不通就直接点「手动录入」填数字';
+        baEl.innerHTML = '<div class="flex gap-2"><button class="text-xs bg-cyan-500 text-white px-3 py-1.5 rounded-lg" onclick="openBodyCheckin()">📤 发截图打卡</button><button class="text-xs bg-gray-100 text-gray-600 px-3 py-1.5 rounded-lg" onclick="toggleManualBodyForm(true)">✍️ 手动录入</button></div>';
       }
       
       const startFat = 25;
@@ -6028,6 +6192,7 @@ let PRODUCT_LIBRARY = {
       if (!cmd || cmd.type !== 'record_body') return '（非体测命令）';
       const e = cmd.extra || {};
       const lines = [];
+      if (e.date) lines.push('日期 ' + e.date);
       if (cmd.weight != null) lines.push('体重 ' + cmd.weight + ' kg');
       if (cmd.bodyFat != null) lines.push('体脂率 ' + cmd.bodyFat + ' %');
       const map = [
@@ -6038,7 +6203,7 @@ let PRODUCT_LIBRARY = {
         ['bodyScore', '身体得分', ' 分'], ['bodyAge', '身体年龄', ' 岁']
       ];
       map.forEach(function (pair) { if (e[pair[0]] != null) lines.push(pair[1] + ' ' + e[pair[0]] + pair[2]); });
-      return lines.join('\n');
+      return lines.join('\n') || '（没有解析到任何字段）';
     }
 
     async function handleEntryParams() {
@@ -6046,13 +6211,36 @@ let PRODUCT_LIBRARY = {
         const q = new URLSearchParams(location.search || '');
         const entry = q.get('entry');
         if (!entry) return;
-        const raw = q.get('c') || q.get('d') || '';
         // 先清除地址栏参数，避免刷新/后退重复触发
         try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
-        if (entry !== 'cmd' || !raw) { alert('录入链接无效：缺少命令参数 c。'); return; }
-        const cmd = parseCommand(raw);
+        let cmd = null;
+        if (entry === 'body') {
+          // v2.4.69：短参数格式，最稳最短：?entry=body&w=59.10&f=15.9&m=47.3&bmr=1359&d=2026-12-26
+          const numOf = (k) => { const v = q.get(k); return (v === null || v === '') ? null : parseFloat(v); };
+          const extra = {};
+          if (numOf('m') !== null) extra.muscle = numOf('m');
+          if (numOf('bmr') !== null) extra.bmr = numOf('bmr');
+          if (numOf('bmi') !== null) extra.bmi = numOf('bmi');
+          if (numOf('lm') !== null) extra.leanMass = numOf('lm');
+          if (numOf('mt') !== null) extra.muscleRate = numOf('mt');
+          if (numOf('w2') !== null) extra.water = numOf('w2');
+          if (numOf('bf2') !== null) extra.boneMass = numOf('bf2');
+          if (q.get('d')) extra.date = q.get('d');
+          cmd = { type: 'record_body', weight: numOf('w'), bodyFat: numOf('f'), extra: extra };
+        } else {
+          const raw = q.get('c') || '';
+          if (entry !== 'cmd' || !raw) {
+            alert('录入链接无效：缺少命令参数 c（或改用 ?entry=body&w=体重&f=体脂）。');
+            return;
+          }
+          cmd = parseCommand(raw);
+          if (!cmd) {
+            alert('这条录入链接没解析出体测数据。\n\n原始命令：' + raw + '\n\n可以直接在看板点「手动录入」填数字，绕开解析。');
+            return;
+          }
+        }
         const ALLOW = ['record_body']; // v2.4.65 仅开放体测本地录入；训练/睡眠等后续按需加入
-        if (!cmd || ALLOW.indexOf(cmd.type) === -1) {
+        if (ALLOW.indexOf(cmd.type) === -1) {
           alert('该录入链接仅支持体测记录，已拒绝执行（类型：' + (cmd && cmd.type) + '）。');
           return;
         }
@@ -6063,7 +6251,9 @@ let PRODUCT_LIBRARY = {
         }
         const r = await executeCommand(cmd);
         if (r && r.success) {
-          addMessage('assistant', '✅ 已通过录入链接写入：\n' + (r.message || '') + '\n\n数据保存在本设备浏览器，可在「看板」查看；若配置了 GitHub 云同步会自动备份。');
+          addMessage('assistant', '✅ 已通过录入链接写入：\n' + (r.message || '') + '\n\n数据保存在本设备浏览器，可在「看板」查看；若配置了 GitHub 云同步会自动备份。\n需要按新体重重算本周配餐，就说「按新体重重新配餐」。');
+          (appData.chatHistory = appData.chatHistory || []).push({ role: 'assistant', content: '✅ 已通过录入链接写入：' + (r.message || '') });
+          saveData();
           try { renderDashboard(); renderTrainingView(); renderDietView(); } catch (e) {}
           switchView('dashboard');
         } else {
