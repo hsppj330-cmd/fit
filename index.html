@@ -341,7 +341,8 @@
                 <button onclick="fetchModels(this)" class="bg-gray-100 text-gray-700 py-2 rounded-lg text-sm font-medium">🔍 查看可用模型</button>
                 <button onclick="saveAiSettings()" class="bg-gray-100 text-gray-700 py-2 rounded-lg text-sm font-medium">💾 保存配置</button>
               </div>
-              <button onclick="testAI(this)" class="w-full bg-purple-500 text-white py-2.5 rounded-lg font-medium mt-1">测试连接</button>
+              <button onclick="testAI(this)" class="w-full bg-purple-500 text-white py-2.5 rounded-lg font-medium mt-1">测试连接（纯文本）</button>
+              <button onclick="testVision(this)" class="w-full bg-teal-500 text-white py-2.5 rounded-lg font-medium mt-1">🧪 测试截图识别（多模态）</button>
             </div>
           </div>
 
@@ -424,7 +425,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.70";
+    const VERSION = "2.4.71";
     const DATA_VERSION = 18;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -3847,6 +3848,36 @@ let PRODUCT_LIBRARY = {
         alert('拉取失败：' + m + '\n\n如果是「Failed to fetch / Load failed」，说明该接口在手机网络下不可达（DNS、跨境或服务端故障），换 Wi-Fi/流量再试。');
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = old; }
+      }
+    }
+
+    // v2.4.71：多模态自检——现场画一张带随机数字的图发给模型，能读对=截图识别可用
+    async function testVision(btn) {
+      saveAiSettings(true);
+      if (!appData.settings.apiUrl || !appData.settings.apiKey) { alert('请先填写 API 地址和密钥'); return; }
+      const old = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = '识别中…（最多45秒）'; }
+      const code = String(Math.floor(1000 + Math.random() * 9000));
+      let dataUrl = null;
+      try {
+        const c = document.createElement('canvas');
+        c.width = 320; c.height = 120;
+        const g = c.getContext('2d');
+        g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+        g.fillStyle = '#111111'; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(code, c.width / 2, c.height / 2);
+        dataUrl = c.toDataURL('image/jpeg', 0.9);
+      } catch (e) { alert('本机画布不可用，无法自检：' + (e.message || e)); if (btn) { btn.disabled = false; btn.textContent = old; } return; }
+      const t0 = Date.now();
+      const reply = await callAI('这张图片里的4位数字是什么？只回复数字本身，不要任何其他文字。', dataUrl, null, { timeoutMs: 45000, noTools: true });
+      if (btn) { btn.disabled = false; btn.textContent = old; }
+      const got = String(reply || '').replace(/[^0-9]/g, '');
+      if (reply === null) {
+        alert('❌ 多模态识别失败（' + ((Date.now() - t0) / 1000).toFixed(1) + 's）\n' + (window._aiError || '未知错误') + '\n\n说明截图识别现在用不了，先用看板「✍️ 手动录入」。');
+      } else if (got.indexOf(code) !== -1) {
+        alert('✅ 多模态识别正常（' + ((Date.now() - t0) / 1000).toFixed(1) + 's）\n测试图数字：' + code + '，模型读对：' + got + '\n\n体脂秤截图可以直接发了。');
+      } else {
+        alert('⚠️ 接口通了，但没读对图片（' + ((Date.now() - t0) / 1000).toFixed(1) + 's）\n测试图数字：' + code + '\n模型回复：' + String(reply).slice(0, 120) + '\n\n这个模型可能不支持多模态，换一个带 vision 的模型再试。');
       }
     }
 
