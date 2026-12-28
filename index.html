@@ -280,7 +280,7 @@
                 <input type="number" step="0.1" id="setting-protein" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm" placeholder="2.0">
               </div>
               <div>
-                <label class="text-sm text-gray-600">每日热量缺口 (大卡)</label>
+                <label class="text-sm text-gray-600">每日热量缺口（三档统一；改这里会覆盖下方训练日/休息日）</label>
                 <input type="number" id="setting-deficit" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm" placeholder="400">
               </div>
               <div>
@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.84";
+    const VERSION = "2.4.85";
     const DATA_VERSION = 20;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2197,6 +2197,16 @@ let PRODUCT_LIBRARY = {
       if (!data.settings.apiKey || data.settings.apiKey === LEGACY_AI_KEY) data.settings.apiKey = CURRENT_AI_KEY;
       if (!data.settings.apiUrl) data.settings.apiUrl = "https://apihub.agnes-ai.com/v1";
       if (!data.settings.model) data.settings.model = "agnes-2.5-flash";
+      // v2.4.85：脏数据自愈——历史版本/多端合并可能把数组字段写成对象（实测 billRecords:{}），
+      // 这会让 renderDashboard 里的 .filter 直接抛错、整个看板空白。这里统一归位。
+      ['bodyRecords','trainingRecords','sleepRecords','billRecords','purchaseRecords','chatHistory'].forEach(function (k) {
+        if (!Array.isArray(data[k])) data[k] = [];
+      });
+      ['foodRecords','mealRecords','trainingBurnToday','ingredientStock','mealStock','mealPlans','trainingDayOverrides','ingredientSwaps'].forEach(function (k) {
+        if (!data[k] || typeof data[k] !== 'object' || Array.isArray(data[k])) data[k] = {};
+      });
+      if (!data.profile || typeof data.profile !== 'object') data.profile = JSON.parse(JSON.stringify(DEFAULT_DATA.profile));
+      if (!data.settings || typeof data.settings !== 'object') data.settings = JSON.parse(JSON.stringify(DEFAULT_DATA.settings));
       return data;
     }
     
@@ -2316,7 +2326,7 @@ let PRODUCT_LIBRARY = {
     
     async function initKnowledgeBase() {
       const tokenInput = document.getElementById('setting-git-token');
-      if (tokenInput) appData.settings.gitToken = tokenInput.value.trim();
+      if (tokenInput && tokenInput.value && tokenInput.value.trim()) appData.settings.gitToken = tokenInput.value.trim();
       saveData();
       if (!appData.settings.gitToken) { alert("请先填写 GitHub Token"); return; }
       addMessage("assistant", "⏳ 正在上传知识库到 GitHub...");
@@ -2368,8 +2378,11 @@ let PRODUCT_LIBRARY = {
     }
     
     async function syncFromCloud(silent) {
+      // v2.4.85 修复：设置页输入框若没回填（用户从未打开过设置页），value 是空字符串，
+      // 旧写法会无条件把已配置的 gitToken 清空 → 同步必然失败（"云端已连接"却拉不到数据）。
+      // 现在只有输入框真的填了内容才覆盖。
       const tokenInput = document.getElementById('setting-git-token');
-      if (tokenInput) { appData.settings.gitToken = tokenInput.value.trim(); saveData(); }
+      if (tokenInput && tokenInput.value && tokenInput.value.trim()) { appData.settings.gitToken = tokenInput.value.trim(); saveData(); }
       if (!silent) addMessage("assistant", "🔄 正在从云端同步知识库...");
       
       const data = await gistGetAll();
@@ -2578,6 +2591,11 @@ let PRODUCT_LIBRARY = {
       return TRAIN_TEMPLATE_DOW[idx + 1];
     }
     function getPlannedTypeForDate(d) {
+      // v2.4.85：允许直接传 'YYYY-MM-DD' 字符串（日历/外部调用常见），避免 toLocalStr 收到字符串就崩
+      if (!d || typeof d.getFullYear !== 'function') {
+        const m = String(d || '').match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+        d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date();
+      }
       const dateStr = toLocalStr(d);
       if (appData.trainingDayOverrides && appData.trainingDayOverrides[dateStr]) return appData.trainingDayOverrides[dateStr];
       return getPlannedTypeForDOW(d.getDay() || 7);
@@ -2660,8 +2678,12 @@ let PRODUCT_LIBRARY = {
         if (isNaN(n) || n < min || n > max) { console.warn('recordBodyData 丢弃不合理' + (label || '') + '值:', v); return undefined; }
         return n;
       };
+      const _rawW = weight, _rawF = bodyFat;
       weight = clean(weight, 30, 200, '体重kg');
       bodyFat = clean(bodyFat, 3, 60, '体脂%');
+      // v2.4.85：区分「压根没传」与「传了但离谱」——后者要明确告诉用户值被忽略了，不能只说"没识别到体重"
+      const _droppedW = (_rawW !== undefined && _rawW !== null && _rawW !== '' && weight === undefined);
+      const _droppedF = (_rawF !== undefined && _rawF !== null && _rawF !== '' && bodyFat === undefined);
       if (weight === undefined && bodyFat === undefined) {
         return { success: false, message: "数据不在合理范围（体重30-200kg / 体脂3-60%），疑似误识别，已拒绝写入。请确认为体脂秤截图后重试，或直接说「体重66kg体脂20.2%」" };
       }
@@ -2749,7 +2771,12 @@ let PRODUCT_LIBRARY = {
       if (record.water !== undefined) parts.push('水分' + record.water + '%');
       if (!parts.length) return { success: false, message: '本次没有任何可写入的体测字段，已忽略。' };
       let msg = '已记录（' + (dateStr === today ? '今天' : dateStr) + (isNewDay ? '' : '，覆盖当日旧记录') + '）：' + parts.join('、');
-      if (!wroteWeight) msg += '\n⚠️ 本次没识别到体重，个人体重仍是上次的 ' + appData.profile.weight + 'kg。要改体重请单独发「体重59.10」或在看板点「手动录入」。';
+      if (!wroteWeight) {
+        msg += _droppedW
+          ? '\n⚠️ 体重 ' + _rawW + (String(_rawW).includes('kg') ? '' : 'kg') + ' 超出合理范围（30-200kg），已忽略未写入；个人体重仍是 ' + appData.profile.weight + 'kg。'
+          : '\n⚠️ 本次没识别到体重，个人体重仍是上次的 ' + appData.profile.weight + 'kg。要改体重请单独发「体重59.10」或在看板点「手动录入」。';
+      }
+      if (!wroteFat && _droppedF) msg += '\n⚠️ 体脂 ' + _rawF + '% 超出合理范围（3-60%），已忽略。';
       return { success: true, message: msg };
     }
     
@@ -2785,18 +2812,13 @@ let PRODUCT_LIBRARY = {
       if (d) extra.date = d;
       const r = recordBodyData(w ? parseFloat(w) : null, f ? parseFloat(f) : null, extra);
       if (!r || !r.success) { alert((r && r.message) || '写入失败'); return; }
-      alert(r.message);
       ['mb-weight', 'mb-fat', 'mb-muscle', 'mb-bmr'].forEach(function (id) { const el = document.getElementById(id); if (el) el.value = ''; });
       toggleManualBodyForm(false);
       try { renderDashboard(); renderDietView(); } catch (e) { console.error(e); }
-      // 体测写入不自动重建配餐（遵守既有约定），由用户明确选择
-      if (confirm('体测已更新。\n\n是否按新体重重算本周配餐？\n确定=重算（克数跟着变）　取消=保持现有配餐')) {
-        try {
-          generateWeeklyPlanV2();
-          renderDietView(); renderDashboard();
-          alert('已按最新体重重算本周配餐，去「饮食 → 本周配餐」查看新的熟重克数。');
-        } catch (e) { alert('重算失败：' + ((e && e.message) || e)); }
-      }
+      // v2.4.85：体测写入后绝不用 confirm 弹窗问「要不要重算」。
+      // 手机端这种弹窗极易误点「确定」，一点就把已冻好的备餐克数全改掉（用户硬约束：配餐食物克数一个都不能动）。
+      // 改为只提示，重算由用户明确说「按新体重重新配餐」触发。
+      alert(r.message + '\n\n配餐未改动（已备好的餐照吃）。如需按新体重重算，跟我说「按新体重重新配餐」。');
     }
     
     function recordSleep(hours) {
@@ -3819,10 +3841,13 @@ let PRODUCT_LIBRARY = {
       if (text.includes("吃了C餐") || text.includes("吃了c餐")) return { type: "eat_meal", mealId: "meal_c", mealType: "dinner" };
       
       if (text.includes("练了") && (text.includes("推日") || text.includes("拉日") || text.includes("腿日") || text.includes("上A") || text.includes("下A") || text.includes("上B") || text.includes("下B"))) {
+        // v2.4.85：训练日已改上下肢两分化，必须把 上A/上B/下A/下B 映射成类型，
+        // 否则「练了上A」只会返回 trainingType:null，打卡直接丢弃（旧版只认推/拉/腿）。
         let type = null;
-        if (text.includes("推日")) type = "push";
-        if (text.includes("拉日")) type = "pull";
-        if (text.includes("腿日")) type = "legs";
+        if (/上\s*A/i.test(text) || text.includes("推日")) type = "push";
+        else if (/上\s*B/i.test(text) || text.includes("拉日")) type = "pull";
+        else if (/下\s*A/i.test(text) || text.includes("腿日")) type = "legs";
+        else if (/下\s*B/i.test(text) || text.includes("腹")) type = "abs";
         return { type: "record_training", trainingType: type };
       }
       
@@ -3837,6 +3862,8 @@ let PRODUCT_LIBRARY = {
       }
       // v2.2.7：只保留"重新配餐"明确词直通；其他含"配餐/周计划"的自由描述一律走 AI，由 AI 判断该查询还是重算
       if (text.includes("重新配餐") || text.includes("重配餐") || text.includes("重新生成周餐") || text.includes("按新体重")) return { type: "generate_week_plan_v2" };
+      // v2.4.85：欢迎语里教用户说「生成周计划」，但旧解析只认「重新配餐」→ 没配 API 时这句完全没反应
+      if (!isQuestion && (text.includes("生成周计划") || text.includes("生成训练计划") || text.includes("生成饮食计划") || text.includes("生成一周计划") || text.includes("生成周餐"))) return { type: "generate_week_plan" };
       // 长耗材目标库存（先于"库存"判断，避免被拦截）
       const targetMatch = text.match(/([\u4e00-\u9fa5A-Za-z]+?)\s*(?:目标库存|囤货|长期备货)[设为到]?\s*(\d+\.?\d*)\s*(kg|公斤|克|g)?/i);
       if (targetMatch) {
@@ -5332,7 +5359,7 @@ let PRODUCT_LIBRARY = {
           <div id="${gridId}" class="grid grid-cols-7 gap-1"></div>
           <div class="flex gap-3 mt-3 text-xs flex-wrap">
             <span class="flex items-center gap-1"><span class="w-3 h-3 bg-blue-500 rounded"></span>训练日</span>
-            <span class="flex items-center gap-1"><span class="w-3 h-3 bg-purple-500 rounded"></span>腹肌</span>
+            <span class="flex items-center gap-1"><span class="w-3 h-3 bg-purple-500 rounded"></span>下B</span>
             <span class="flex items-center gap-1"><span class="w-3 h-3 bg-gray-200 rounded"></span>休息</span>
             <span class="flex items-center gap-1"><span class="w-3 h-3 bg-green-500 rounded-full"></span>今天</span>
           </div>
@@ -6201,28 +6228,48 @@ let PRODUCT_LIBRARY = {
       }
     }
     function saveProfile() {
-      appData.profile.weight = parseFloat(document.getElementById('setting-weight').value) || 65;
-      appData.profile.bodyFat = parseFloat(document.getElementById('setting-bodyfat').value) || 20;
-      appData.profile.targetBodyFat = parseFloat(document.getElementById('setting-target-fat').value) || 15;
-      appData.profile.proteinCoefficient = parseFloat(document.getElementById('setting-protein').value) || 2.0;
-      appData.profile.calorieDeficit = parseFloat(document.getElementById('setting-deficit').value) || 400;
-      // v2.3.1：凯圣王参数
-      appData.profile.bmr = parseFloat(document.getElementById('setting-bmr').value) || 1447;
-      appData.profile.activityFactor = parseFloat(document.getElementById('setting-activity').value) || 1.2;
-      appData.profile.trainingMinutes = parseFloat(document.getElementById('setting-training-mins').value) || 60;
-      appData.profile.trainingMET = parseFloat(document.getElementById('setting-training-met').value) || 3.2;
-      appData.profile.trainDeficit = parseFloat(document.getElementById("setting-train-deficit").value) || 400;
-      appData.profile.restDeficit = parseFloat(document.getElementById('setting-rest-deficit').value) || 400;
-      // 参数变化 → 重新生成周配餐
-      if (appData.weeklyPlan && appData.weeklyPlan.days) generateWeeklyPlanV2();
-      
+      const _num = (id, fb) => { const el = document.getElementById(id); const v = el ? parseFloat(el.value) : NaN; return isNaN(v) ? fb : v; };
+      const _before = {
+        weight: appData.profile.weight, bmr: appData.profile.bmr, activityFactor: appData.profile.activityFactor,
+        proteinCoefficient: appData.profile.proteinCoefficient, trainDeficit: appData.profile.trainDeficit,
+        restDeficit: appData.profile.restDeficit, absDeficit: appData.profile.absDeficit
+      };
+      appData.profile.weight = _num('setting-weight', 65);
+      appData.profile.bodyFat = _num('setting-bodyfat', 20);
+      appData.profile.targetBodyFat = _num('setting-target-fat', 15);
+      appData.profile.proteinCoefficient = _num('setting-protein', 2.0);
+      appData.profile.bmr = _num('setting-bmr', 1447);
+      appData.profile.activityFactor = _num('setting-activity', 1.2);
+      appData.profile.trainingMinutes = _num('setting-training-mins', 60);
+      appData.profile.trainingMET = _num('setting-training-met', 3.2);
+      // v2.4.85：设置页只有「每日热量缺口」一个主输入，但配餐真正读的是三档 deficit。
+      // 旧逻辑只写死字段 calorieDeficit，用户改缺口保存后配餐与看板判定完全没变（看起来"改了没用"）。
+      const _defUI = _num('setting-deficit', 400);
+      const _prevCal = appData.profile.calorieDeficit;
+      appData.profile.calorieDeficit = _defUI;
+      if (_defUI !== _prevCal) {
+        appData.profile.trainDeficit = _defUI;
+        appData.profile.restDeficit = _defUI;
+        appData.profile.absDeficit = _defUI;
+      } else {
+        appData.profile.trainDeficit = _num('setting-train-deficit', 400);
+        appData.profile.restDeficit = _num('setting-rest-deficit', 400);
+        appData.profile.absDeficit = appData.profile.restDeficit;  // 无独立输入，跟随休息日
+      }
+      // v2.4.85：只有真正影响食物克数的参数变了才重建周配餐。
+      // 旧写法点一次保存就 generateWeeklyPlanV2()，用户只想改 API/勾选也会把已冻好的备餐重建一遍。
+      const _changed = ['weight', 'bmr', 'activityFactor', 'proteinCoefficient', 'trainDeficit', 'restDeficit', 'absDeficit']
+        .some(function (k) { return Number(_before[k]) !== Number(appData.profile[k]); });
+      if (_changed && appData.weeklyPlan && appData.weeklyPlan.days) generateWeeklyPlanV2();
+
       appData.settings.searchUrl = "";
       appData.settings.searchKey = "";
       appData.settings.autoSearch = document.getElementById('setting-auto-search').checked;
-      appData.settings.gitToken = document.getElementById('setting-git-token').value;
+      const _tk = document.getElementById('setting-git-token');
+      if (_tk && _tk.value && _tk.value.trim()) appData.settings.gitToken = _tk.value.trim();
 
       saveData();
-      alert("参数已保存");
+      alert('参数已保存' + (_changed ? '（配餐已按新参数重算，去「本周饮食」看新克数）' : '（配餐未改动）'));
       renderDashboard();
     }
     
