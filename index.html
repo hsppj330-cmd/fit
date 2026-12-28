@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.81";
+    const VERSION = "2.4.82";
     const DATA_VERSION = 19;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -3227,6 +3227,37 @@ let PRODUCT_LIBRARY = {
       return plan;
     }
 
+    // v2.4.82：把「已保存的周计划」的每一天类型对齐到当前训练模板。
+    // 起因（用户实测发现）：周计划是生成那一刻的快照，dayType 写死在里面。
+    // 只要模板变过（顺延训练 shift 改过、或版本升级改了 TRAIN_TEMPLATE_DOW），
+    // 旧快照就会残留错位——典型症状「周日还标着腹肌日，午餐碳水却按休息日算」。
+    // 修复：类型不符的那一天按当前类型重算餐次；同体重同参数下克数完全一致，不会动已冻好的备餐。
+    function alignWeeklyPlanToTemplate(persist) {
+      const plan = appData.weeklyPlan;
+      if (!plan || !plan.days) return false;
+      let fixed = false;
+      // 周起点也滚动到本周一（只改标注，不动餐次克数）
+      const monday = getMonday();
+      if (plan.weekStart !== monday) {
+        plan.weekStart = monday;
+        plan.weekStartWeight = appData.profile.weight;
+        fixed = true;
+      }
+      const names = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+      names.forEach((n, i) => {
+        const d = plan.days[n];
+        if (!d || !d.meals) return;
+        const want = getPlannedTypeForDOW(i + 1);
+        if (d.dayType !== want) {
+          const dm = computeDayMacros(want);
+          plan.days[n] = { dayType: want, macros: dm, meals: splitDayIntoMeals(dm, want) };
+          fixed = true;
+        }
+      });
+      if (fixed && persist) { try { saveData(); } catch (e) { } }
+      return fixed;
+    }
+
     function getMonday() {
       const d = new Date();
       const day = d.getDay() || 7;
@@ -5256,6 +5287,10 @@ let PRODUCT_LIBRARY = {
       }
       const dayOrder = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
       const typeNames = { push: "推日", pull: "拉日", legs: "腿日", rest: "休息", abs: "腹肌日" };
+      // v2.4.82：周计划是「生成那一刻的快照」——dayType 可能来自旧模板（比如某次顺延训练时生成、
+      // 之后又恢复了默认），于是出现「周日还标着腹肌日、午餐碳水却按休息日」这种自相矛盾的卡片。
+      // 渲染前统一按当前模板对齐；类型不一致就按同日类型重算这一天的餐次（同体重同参数，克数完全一致）。
+      try { alignWeeklyPlanToTemplate(true); } catch (e) { console.error('周计划类型对齐失败(已隔离)', e); }
       // v2.2.9：午餐蔬菜名动态读（用户替换后跟着变），默认上海青
       const lunchVegName = (appData.ingredientSwaps && appData.ingredientSwaps["上海青"]) || "上海青";
       const lunchVeg2Name = (appData.ingredientSwaps && appData.ingredientSwaps["大青椒"]) || "大青椒";
@@ -5314,7 +5349,7 @@ let PRODUCT_LIBRARY = {
       dayOrder.forEach(d => {
         const day = plan.days[d];
         if (!day || !day.meals) return;
-        if (day.dayType !== 'rest' && !trainMacros) trainMacros = sumDayMacros(day);
+        if (['push', 'pull', 'legs'].includes(day.dayType) && !trainMacros) trainMacros = sumDayMacros(day);
         if (day.dayType === 'rest' && !restMacros) restMacros = sumDayMacros(day);
       });
       if (!trainMacros) trainMacros = plan.targets;
@@ -5333,7 +5368,8 @@ let PRODUCT_LIBRARY = {
             <div class="text-sm opacity-90">本周配餐计划</div>
             <div class="text-xs opacity-80">${plan.weekStart} 起 · 基准体重 ${plan.weekStartWeight}kg</div>
           </div>
-          <div class="text-xl font-bold">周目标：碳水${plan.targets.carbs}g / 蛋白${plan.targets.protein}g / 脂肪${plan.targets.fat}g / ${plan.targets.calories}kcal</div>
+          <div class="text-xl font-bold">训练日 碳${trainMacros.carbs}g / 蛋${trainMacros.protein}g / 脂${trainMacros.fat}g · ${trainMacros.calories}kcal</div>
+          <div class="text-sm opacity-90 mt-0.5">休息日 碳${restMacros.carbs}g / 蛋${restMacros.protein}g / 脂${restMacros.fat}g · ${restMacros.calories}kcal（周六腹肌日同休息日餐 + 练后乳清）</div>
           <div class="text-xs opacity-90 mt-1">一周食材参考成本约 ${weekCost.toFixed(1)} 元（按商品库现价）</div>
           <div class="mt-2 bg-white/15 rounded-xl px-3 py-2 text-xs leading-relaxed">
             <div class="font-medium opacity-95">📊 当前实际倍率（按 ${weight}kg 体重）</div>
@@ -5862,6 +5898,8 @@ let PRODUCT_LIBRARY = {
     function generatePurchaseListV3() {
       const plan = appData.weeklyPlan;
       if (!plan || !plan.days) return {};
+      // v2.4.82：采购量必须按「对齐后的当天类型」汇总，否则旧的错位腹肌日会让采购算错
+      try { alignWeeklyPlanToTemplate(false); } catch (e) { }
       const req = {};
       const dayOrder = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
       dayOrder.forEach(day => {
@@ -6536,12 +6574,10 @@ let PRODUCT_LIBRARY = {
         // 界面会显示「一个月前的某天起」。跨周时只滚动日期标注与基准体重，
         // 绝不动任何食物克数（用户备好的餐盒子不受影响）。
         try {
-          const monday = getMonday();
-          if (appData.weeklyPlan.weekStart !== monday) {
-            appData.weeklyPlan.weekStart = monday;
-            appData.weeklyPlan.weekStartWeight = appData.profile.weight;
-            saveData();
-          }
+          // v2.4.82：统一交给 alignWeeklyPlanToTemplate 处理——滚动本周一起点 + 校正每天的 dayType。
+          // 旧快照可能残留"周日=腹肌日"（顺延训练时生成、之后又恢复默认），只重算类型不符的那天，
+          // 同体重同参数下克数完全一致，不会动已冻好的备餐。
+          alignWeeklyPlanToTemplate(true);
         } catch (e) { console.error('周计划滚动标注失败(已隔离)', e); }
       }
       // v2.4.48：视图级防御——任何单个视图渲染失败（如外部图表库CDN加载失败）都不影响其他视图
