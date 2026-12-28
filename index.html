@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.82";
+    const VERSION = "2.4.83";
     const DATA_VERSION = 19;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2389,7 +2389,32 @@ let PRODUCT_LIBRARY = {
             const bd = data["身体数据.json"];
             if (bd && Array.isArray(bd.bodyRecords) && bd.bodyRecords.length) {
               const localDates = new Set((appData.bodyRecords || []).map(r => r.date));
-              bd.bodyRecords.forEach(r => { if (r && r.date && !localDates.has(r.date)) appData.bodyRecords.push(r); });
+              bd.bodyRecords.forEach(r => {
+                if (!r || !r.date) return;
+                if (localDates.has(r.date)) {
+                  // v2.4.83 修复：同日期已在本地 → 只补本地缺的字段，不再整条 push。
+                  // 旧逻辑 localDates 在循环中不更新，云端同一天若有 2 条会双双进本地，
+                  // 造成「2026-12-26 两条记录」这种脏数据（用户云端实测就是这样）。
+                  const loc = appData.bodyRecords.find(x => x.date === r.date);
+                  if (loc) {
+                    Object.keys(r).forEach(k => {
+                      if (loc[k] === undefined && r[k] !== null && r[k] !== undefined && r[k] !== '') loc[k] = r[k];
+                    });
+                  }
+                  return;
+                }
+                appData.bodyRecords.push(r);
+                localDates.add(r.date);
+              });
+              // 合并后全量按日期去重（同一天保留字段最全的一条），清掉历史脏数据
+              const byDate = new Map();
+              const score = o => Object.keys(o).filter(k => o[k] !== null && o[k] !== undefined && o[k] !== '').length;
+              (appData.bodyRecords || []).forEach(r => {
+                if (!r || !r.date) return;
+                const old = byDate.get(r.date);
+                if (!old || score(r) >= score(old)) byDate.set(r.date, r);
+              });
+              appData.bodyRecords = Array.from(byDate.values());
               appData.bodyRecords.sort((a, b) => a.date < b.date ? -1 : 1);
               saveData();
             }
@@ -3247,11 +3272,17 @@ let PRODUCT_LIBRARY = {
       names.forEach((n, i) => {
         const d = plan.days[n];
         if (!d || !d.meals) return;
-        const want = getPlannedTypeForDOW(i + 1);
-        if (d.dayType !== want) {
-          const dm = computeDayMacros(want);
-          plan.days[n] = { dayType: want, macros: dm, meals: splitDayIntoMeals(dm, want) };
-          fixed = true;
+        // v2.4.83：逐天独立容错——某一天重算失败不能连累其余天，
+        // 否则会出现"周六修好了、周四还留着腹肌日"的半修复状态（且被外层 catch 静默吞掉）。
+        try {
+          const want = getPlannedTypeForDOW(i + 1);
+          if (d.dayType !== want) {
+            const dm = computeDayMacros(want);
+            plan.days[n] = { dayType: want, macros: dm, meals: splitDayIntoMeals(dm, want) };
+            fixed = true;
+          }
+        } catch (e) {
+          console.error('周计划第' + n + '天类型对齐失败(已跳过)', n, d.dayType, e);
         }
       });
       if (fixed && persist) { try { saveData(); } catch (e) { } }
@@ -4709,10 +4740,16 @@ let PRODUCT_LIBRARY = {
     }
 
     function renderDashboard() {
-      const latest = appData.bodyRecords[appData.bodyRecords.length - 1];
-      if (latest) {
-        document.getElementById('dash-weight').textContent = latest.weight + ' kg';
-        document.getElementById('dash-bodyfat').textContent = (latest.bodyFat !== undefined) ? latest.bodyFat + '%' : '--';
+      const _recs = appData.bodyRecords || [];
+      const latest = _recs[_recs.length - 1];
+      // v2.4.83：显示必须取「最近一条真正带该字段」的记录。
+      // 旧写法直接取数组末条，一旦末条是只有体脂没有体重的记录（早期识别失败写入 weight=null），
+      // 看板会显示「null kg」——用户报过的"当前体重出错了"就有这一类。
+      const lastW = _recs.slice().reverse().find(r => r && r.weight !== null && r.weight !== undefined && !isNaN(Number(r.weight)));
+      const lastF = _recs.slice().reverse().find(r => r && r.bodyFat !== null && r.bodyFat !== undefined && !isNaN(Number(r.bodyFat)));
+      if (lastW || lastF) {
+        document.getElementById('dash-weight').textContent = (lastW ? lastW.weight : appData.profile.weight) + ' kg';
+        document.getElementById('dash-bodyfat').textContent = lastF ? (lastF.bodyFat + '%') : '--';
       } else {
         document.getElementById('dash-weight').textContent = appData.profile.weight + ' kg';
         document.getElementById('dash-bodyfat').textContent = appData.profile.bodyFat + '%';
@@ -5108,8 +5145,15 @@ let PRODUCT_LIBRARY = {
         const trainedToday = (appData.trainingRecords || []).some(r => r.date === today);
         if (trainedToday && !confirm('今天已记录训练打卡，顺延会把今天改为休息，确定继续吗？')) return;
       }
-      appData.trainingShift = isReset ? 0 : ((appData.trainingShift || 0) + delta) % 7;
-      if (appData.trainingShift < 0) appData.trainingShift += 7;
+      // v2.4.83 修复：顺延固定为「1 天」，不再累加。
+      // 旧实现是 ((shift||0)+delta)%7 —— 移动端连点 2 次就变 2 天、连点 5 次腹肌日会跑到周四，
+      // 用户实测报的「周四还标着腹肌日」「周日标着腹肌日」就是这么来的（shift=5 / shift=1）。
+      // 语义上「顺延1天」只该表达"今天没练、整体后移一天"，重复点击应当幂等。
+      const prevShift = appData.trainingShift || 0;
+      appData.trainingShift = isReset ? 0 : 1;
+      if (!isReset && prevShift === 1) {
+        alert('当前已经是「顺延1天」状态（腹肌日已后移一天），无需重复操作。\n如需还原，点右边的「↩ 恢复」。');
+      }
       // 重新生成本周配餐（dayType 随偏移变化，配餐卡/看板/缺口一致）
       // 关键：按「本周起始体重」口径重算，避免当前体重变化导致已做好的餐盒克数漂移
       const plan = appData.weeklyPlan;
@@ -5126,7 +5170,7 @@ let PRODUCT_LIBRARY = {
       if (delta > 0) {
         alert('已顺延训练1天（今天自动变为休息，训练整体后移，不会连续练两天）\n本周训练日：' + dates.join(' / ') + '\n今日类型已同步看板，餐盒克数不变');
       } else {
-        alert('已恢复默认周模板（周一推/周三拉/周五腿/周六腹）\n本周训练日：' + dates.join(' / ') + '');
+        alert('已恢复默认周模板（周一上肢A / 周三下肢A / 周五上肢B / 周六下B / 其余休息）\n本周训练日：' + dates.join(' / ') + '');
       }
     }
     
@@ -5371,6 +5415,11 @@ let PRODUCT_LIBRARY = {
           <div class="text-xl font-bold">训练日 碳${trainMacros.carbs}g / 蛋${trainMacros.protein}g / 脂${trainMacros.fat}g · ${trainMacros.calories}kcal</div>
           <div class="text-sm opacity-90 mt-0.5">休息日 碳${restMacros.carbs}g / 蛋${restMacros.protein}g / 脂${restMacros.fat}g · ${restMacros.calories}kcal（周六腹肌日同休息日餐 + 练后乳清）</div>
           <div class="text-xs opacity-90 mt-1">一周食材参考成本约 ${weekCost.toFixed(1)} 元（按商品库现价）</div>
+          <div class="mt-2 bg-white/15 rounded-xl px-3 py-2 text-xs leading-relaxed">
+            <div class="font-medium opacity-95">📅 训练周排布（程序实际执行的口径）</div>
+            <div class="opacity-90 mt-0.5">${['周一','周二','周三','周四','周五','周六','周日'].map((n, i) => n + (typeNames[getPlannedTypeForDOW(i + 1)] || '')).join(' · ')}</div>
+            ${(appData.trainingShift || 0) !== 0 ? '<div class="mt-1 bg-amber-300/30 rounded-lg px-2 py-1 text-amber-50">⚠ 训练周已顺延 <b>' + (appData.trainingShift % 7) + '</b> 天，以上是顺延后的真实排布（所以腹肌日不一定在周六）。<a href="javascript:void(0)" onclick="shiftTrainingPlan(0)" class="underline font-medium">点此恢复默认周</a></div>' : ''}
+          </div>
           <div class="mt-2 bg-white/15 rounded-xl px-3 py-2 text-xs leading-relaxed">
             <div class="font-medium opacity-95">📊 当前实际倍率（按 ${weight}kg 体重）</div>
             <div class="opacity-90 mt-0.5">训练日：碳水 <b>${(trainMacros.carbs/weight).toFixed(1)}g/kg</b> · 蛋白 <b>${(trainMacros.protein/weight).toFixed(1)}g/kg</b> · 脂肪 <b>${(trainMacros.fat/weight).toFixed(1)}g/kg</b>（目标 ${(plan.targets.carbsK||0).toFixed(1)} / ${plan.targets.proteinK} / ${plan.targets.fatK}）</div>
