@@ -273,7 +273,7 @@
               </div>
               <div>
                 <label class="text-sm text-gray-600">目标体脂率 (%)</label>
-                <input type="number" id="setting-target-fat" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm" placeholder="15">
+                <input type="number" id="setting-target-fat" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm" placeholder="13">
               </div>
               <div>
                 <label class="text-sm text-gray-600">蛋白质系数 (g/kg)</label>
@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.85";
+    const VERSION = "2.4.86";
     const DATA_VERSION = 20;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -1999,8 +1999,7 @@ let PRODUCT_LIBRARY = {
         gender: "男", 
         weight: 65.05, 
         bodyFat: 19.9, 
-        targetWeight: 60, 
-        targetBodyFat: 15, 
+        targetBodyFat: 13,        // 只看体脂目标，不设体重目标（v2.4.86）
         height: 170,   // 身高cm
         age: 24,       // 年龄
         bmr: 1447,     // 体脂秤实测
@@ -2207,6 +2206,10 @@ let PRODUCT_LIBRARY = {
       });
       if (!data.profile || typeof data.profile !== 'object') data.profile = JSON.parse(JSON.stringify(DEFAULT_DATA.profile));
       if (!data.settings || typeof data.settings !== 'object') data.settings = JSON.parse(JSON.stringify(DEFAULT_DATA.settings));
+      // v2.4.86：改为只看体脂目标，不再有体重目标——清掉历史遗留的 targetWeight
+      if ('targetWeight' in data.profile) { delete data.profile.targetWeight; }
+      // v2.4.86：体脂目标统一到 13（旧默认 15 是出厂值，不是用户目标）
+      if (!data.profile.targetBodyFat || data.profile.targetBodyFat === 15) data.profile.targetBodyFat = 13;
       return data;
     }
     
@@ -6205,7 +6208,7 @@ let PRODUCT_LIBRARY = {
     function renderSettingsView() {
       document.getElementById('setting-weight').value = appData.profile.weight || 65;
       document.getElementById('setting-bodyfat').value = appData.profile.bodyFat || 20;
-      document.getElementById('setting-target-fat').value = appData.profile.targetBodyFat || 15;
+      document.getElementById('setting-target-fat').value = appData.profile.targetBodyFat || 13;
       document.getElementById('setting-protein').value = appData.profile.proteinCoefficient || 2.0;
       document.getElementById('setting-deficit').value = appData.profile.calorieDeficit || 400;
       // v2.3.2：凯圣王参数
@@ -6236,7 +6239,7 @@ let PRODUCT_LIBRARY = {
       };
       appData.profile.weight = _num('setting-weight', 65);
       appData.profile.bodyFat = _num('setting-bodyfat', 20);
-      appData.profile.targetBodyFat = _num('setting-target-fat', 15);
+      appData.profile.targetBodyFat = _num('setting-target-fat', 13);
       appData.profile.proteinCoefficient = _num('setting-protein', 2.0);
       appData.profile.bmr = _num('setting-bmr', 1447);
       appData.profile.activityFactor = _num('setting-activity', 1.2);
