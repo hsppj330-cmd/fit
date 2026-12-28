@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.75";
+    const VERSION = "2.4.76";
     const DATA_VERSION = 19;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -556,6 +556,40 @@
         ],
         mistakes: ["错误：大臂前后摆动借力 → 变成划船", "错误：下放直接砸到底放松 → 丢离心", "错误：双手同时举最后几次靠甩 → 改单手交替完成"],
         tips: "双手同时举最后几次吃力时，就改单手交替完成剩下的次数（总次数不变，质量更高），这也是你反馈过的做法。Keep搜索：哑铃弯举。腰友好度🟢。"
+      },
+      {
+        id: "crunch",
+        name: "卷腹（核心碎片·下背贴垫）",
+        target: "腹直肌",
+        sets: 3,
+        reps: "15-20",
+        rest: "45秒",
+        beginnerWeight: "自重",
+        advancedWeight: "自重",
+        steps: [
+          { name: "起始姿势", desc: "仰卧屈膝双脚踩地，双手交叉放胸前（不抱头），下背贴垫。", key: "下背贴垫、不抱头" },
+          { name: "卷起", desc: "呼气用腹部把肩胛卷离地面约30度，下背始终不离垫，顶端停1秒。", key: "肩胛离地、下背不离" },
+          { name: "还原", desc: "吸气控制下放，腹部保持张力，不甩不弹。", key: "控制下放" }
+        ],
+        mistakes: ["错误：抱头用手拉脖子", "错误：整个腰离地坐起来 → 变成仰卧起坐，腰椎屈曲受力", "错误：靠惯性甩"],
+        tips: "放在上肢A末尾当核心碎片，不占额外一次训练日；下背一旦离垫立刻减幅度。Keep搜索：卷腹。腰友好度🟡（严格贴垫则🟢）。"
+      },
+      {
+        id: "dead_bug",
+        name: "死虫式（核心碎片）",
+        target: "核心（抗伸展+抗旋转）",
+        sets: 3,
+        reps: "10次/侧",
+        rest: "45秒",
+        beginnerWeight: "自重",
+        advancedWeight: "自重",
+        steps: [
+          { name: "起始姿势", desc: "仰卧，双手指向天花板，双腿屈膝90度抬起，下背轻贴垫。", key: "下背贴垫" },
+          { name: "伸展", desc: "呼气对侧手脚缓慢伸出，下背不离垫，停1秒。", key: "对侧伸、腰不离垫" },
+          { name: "收回", desc: "吸气收回，换另一侧，全程慢速控制。", key: "慢速控制" }
+        ],
+        mistakes: ["错误：下背离垫拱起 → 腰椎受压", "错误：动作太快靠惯性", "错误：憋气"],
+        tips: "和卷腹配成一对：一个练屈曲、一个练抗伸展抗旋转，构成完整的核心训练。Keep搜索：死虫式。腰友好度🟢。"
       }
     ]
   },
@@ -936,6 +970,23 @@
         tips: "这是腰椎最友好的核心动作（抗伸展），也是你替代俄罗斯转体的方案之一。Keep搜索：平板支撑。腰友好度🟢。"
       },
       {
+        id: "side_plank",
+        name: "侧桥（侧平板支撑）",
+        target: "腹斜肌、腰方肌（抗侧屈）",
+        sets: 2,
+        reps: "20-30秒/侧",
+        rest: "30秒",
+        beginnerWeight: "自重",
+        advancedWeight: "自重",
+        steps: [
+          { name: "起始姿势", desc: "侧卧，下方前臂撑地、肘在肩正下方，双脚叠放，身体成一条直线。", key: "肘在肩下、一条线" },
+          { name: "顶起", desc: "呼气把髋部顶起，肩、髋、踝对齐，臀收紧不塌腰。", key: "髋顶起、不塌腰" },
+          { name: "保持", desc: "均匀呼吸保持20-30秒，先做弱侧再做另一侧，落下时控制。", key: "弱侧先做、控制落下" }
+        ],
+        mistakes: ["错误：髋部下沉塌腰", "错误：上侧肩前顶/耸肩", "错误：身体前后旋转、不在一个平面"],
+        tips: "McGill 核心三件套里缺的侧向一支，专练抗侧屈，对腰肌劳损是康复级动作。Keep搜索：侧支撑（搜不到就搜「侧平板支撑」）。腰友好度🟢。"
+      },
+      {
         id: "dead_bug",
         name: "死虫式",
         target: "核心（抗伸展+抗旋转）",
@@ -1239,6 +1290,7 @@ const EXERCISE_META = {
   crunch: { kcal: 25, equip: "自重", keep: "卷腹" },
   plank: { kcal: 20, equip: "自重", keep: "平板支撑" },
   dead_bug: { kcal: 15, equip: "自重", keep: "死虫式" },
+  side_plank: { kcal: 15, equip: "自重", keep: "侧支撑" },
   bird_dog: { kcal: 15, equip: "自重", keep: "鸟狗式" }
 };
 
@@ -4867,7 +4919,7 @@ let PRODUCT_LIBRARY = {
         if (dayIndex === 6) {
           html += `
           <div class="bg-green-50 rounded-xl p-3 text-sm text-green-800 leading-relaxed">
-            🔸 <b>核心已并入今天（下肢B）</b>：平板 / 死虫式 / 鸟狗式三件套都在今日动作里，无需再加腹肌碎片。<br>
+            🔸 <b>核心已并入今天（下肢B）</b>：平板 / 侧桥 / 死虫式 / 鸟狗式都在今日动作里（含 McGill 三件套的鸟狗与侧桥），无需再加腹肌碎片。<br>
             腰肌劳损友好原则：全程「抗伸展 + 抗旋转」，不做负重转体、不做仰卧举腿到腰离地。<br>
             🍚 <b>饮食口径</b>：今天按<b>休息日餐</b>吃（碳水 84g / 1231 大卡，蛋白脂肪不变），练后 30g 蛋白粉照常补。
           </div>`;
