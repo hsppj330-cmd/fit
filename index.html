@@ -197,7 +197,7 @@
                 <span>总消耗 <span id="today-burn">--</span> 大卡（基准 <span id="today-tdee">--</span> + 训练 <span id="today-train-burn">0</span>）</span>
                 <span id="today-deficit-verdict">--</span>
               </div>
-              <div class="text-xs text-gray-400 mt-1">目标温和缺口 200-300 大卡（谭师保肌优先）· 训练打卡后自动上浮</div>
+              <div class="text-xs text-gray-400 mt-1" id="today-deficit-note">目标缺口 训练日 400 / 休息日 400 大卡（可在设置里改）</div>
             </div>
           </div>
           
@@ -426,8 +426,8 @@
   </div>
 
   <script>
-    const VERSION = "2.4.83";
-    const DATA_VERSION = 19;
+    const VERSION = "2.4.84";
+    const DATA_VERSION = 20;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
     
@@ -615,7 +615,7 @@
           { name: "推起", desc: "呼气向上略向后推，顶端不锁肘，感受上胸收缩。", key: "向上略后、不锁肘" }
         ],
         mistakes: ["错误：角度调到45度以上 → 变成肩推，上胸没刺激", "错误：塌腰撅臀 → 腰椎过伸", "错误：下放只到一半"],
-        tips: "上胸是你目前最薄的一块，角度控制在30度最有效。组休给到120秒是这一天缺口的关键（本日靠时长而非组数凑 437 大卡，见 KEEP_BURN 注释）。Keep搜索：上斜哑铃卧推（库内实名，已确认可搜；不要再写成「哑铃上斜反手卧推」）。腰友好度🟢。"
+        tips: "上胸是你目前最薄的一块，角度控制在30度最有效。组休给到120秒是这一天缺口的关键（本日靠时长而非组数凑 441 大卡，见 KEEP_BURN 注释）。Keep搜索：上斜哑铃卧推（库内实名，已确认可搜；不要再写成「哑铃上斜反手卧推」）。腰友好度🟢。"
       },
       {
         id: "reverse_grip_row",
@@ -2011,8 +2011,8 @@ let PRODUCT_LIBRARY = {
         restDeficit: 400,     // 休息日缺口
         absDeficit: 400,      // 腹肌日缺口（v2.4.58：从266统一到400）
         proteinCoefficient: 2.0, 
-        weekHours: "3次",     // 每周3练三分化
-        trainingDays: ["周一","周三","周五","周六"]  // 推/拉/腿/腹
+        weekHours: "3次",     // 四日上下肢两分化
+        trainingDays: ["周一","周三","周五","周六"]  // 上A/下A/上B/下B
       },
       bodyRecords: [],
       sleepRecords: [],
@@ -2083,7 +2083,7 @@ let PRODUCT_LIBRARY = {
         // v2.0：周循环配餐 + 薄肌阶段 + 食材营养库
         if (!data.phase) data.phase = "薄肌";
         if (!data.profile.weekHours) data.profile.weekHours = "6-7";
-        if (!data.profile.calorieDeficit || data.profile.calorieDeficit > 400) data.profile.calorieDeficit = 300;  // v1默认500偏大，谭师温和缺口200-300
+        if (!data.profile.calorieDeficit || data.profile.calorieDeficit > 600) data.profile.calorieDeficit = 400;  // v2.4.84：默认口径统一到 400（与三档 deficit 一致）
         if (!data.profile.trainingDays) data.profile.trainingDays = ["周一","周二","周三","周五","周六","周日"];
         if (!data.weeklyPlan) data.weeklyPlan = null;
         if (!data.weekReview) data.weekReview = { history: [], lastReviewedWeek: null };
@@ -2175,6 +2175,14 @@ let PRODUCT_LIBRARY = {
         // v2.4.62：午餐主食改回三色糙米（生熟比 2.5），周配餐需重建
         data.weeklyPlan = null;
         data.dataVersion = 18;
+      }
+      if (data.dataVersion < 20) {
+        // v2.4.84：训练周偏移（顺延）归零。该按钮原为 %7 累加，被连点后 shift 卡在 1~6，
+        // 腹肌日会漂到周日/周四，导致「配餐卡片写着腹肌日、训练计划却是下B」这类全面错位。
+        // 用户明确要求固定为 周一上A/周三下A/周五上B/周六下B，故统一归零并清掉顺延残留的单日覆盖。
+        data.trainingShift = 0;
+        data.trainingDayOverrides = {};
+        data.dataVersion = 20;
       }
       if (data.dataVersion < 19) {
         // v2.4.73 四日上下肢两分化（上肢A/下肢A/上肢B/下B）+ 两档配餐 + 周六练后乳清
@@ -2511,7 +2519,9 @@ let PRODUCT_LIBRARY = {
       // v2.4.72：计划里的当天类型与日历实际类型不一致（顺延训练/单日切换后没重建配餐）时，
       // 不能继续用计划里的旧克数，否则"目标热量"会和真实训练日/休息日错配，直接按日历口径重算。
       if (plan && plan.days && plan.days[dayName] && plan.days[dayName].meals && plan.days[dayName].dayType !== todayType) {
-        return computeDayMacros(todayType);
+        // v2.4.84：这里不能直接返回理论 macros——abs 日的理论值 1231 不含练后乳清，
+        // 而实际餐是 1314；直接返回会让看板「今日目标」比配餐卡片少 83kcal（用户会以为算错）。
+        return actualMacrosOfType(todayType);
       }
       if (plan && plan.days && plan.days[dayName] && plan.days[dayName].meals) {
         const meals = plan.days[dayName].meals;
@@ -2522,7 +2532,17 @@ let PRODUCT_LIBRARY = {
         }, { carbs: 0, protein: 0, fat: 0, calories: 0 });
         return { carbs: Math.round(sum.carbs), protein: Math.round(sum.protein), fat: Math.round(sum.fat), calories: Math.round(sum.calories) };
       }
-      return computeDayMacros(getPlannedTypeForDOW(new Date().getDay() || 7));
+      return actualMacrosOfType(getPlannedTypeForDOW(new Date().getDay() || 7));
+    }
+    // 把某日类型的「实际餐食」按三餐+练后求和（与配餐卡片同口径），而不是理论宏量
+    function actualMacrosOfType(type) {
+      const mk = splitDayIntoMeals(computeDayMacros(type), type);
+      const s2 = ['breakfast', 'lunch', 'dinner', 'postWorkout'].reduce((a, k) => {
+        const m = mk[k];
+        if (m && m.sum) { a.carbs += m.sum.carbs || 0; a.protein += m.sum.protein || 0; a.fat += m.sum.fat || 0; a.calories += m.sum.calories || 0; }
+        return a;
+      }, { carbs: 0, protein: 0, fat: 0, calories: 0 });
+      return { carbs: Math.round(s2.carbs), protein: Math.round(s2.protein), fat: Math.round(s2.fat), calories: Math.round(s2.calories) };
     }
     function getTodayTargetCalories() {
       // 今日目标 = 当日配餐实际热量（getTodayTargetCalories），缺口由 TDEE−目标自然体现
@@ -2536,7 +2556,7 @@ let PRODUCT_LIBRARY = {
       return Math.round(appData.profile.weight * appData.profile.proteinCoefficient);
     }
 
-    // v2.2.4 今日类型（按周循环）与基准消耗 TDEE：训练日 BMR×1.45（含计划训练）、休息日 ×1.25
+    // 今日类型（按周循环）与基准消耗 TDEE：训练日/休息日统一 BMR×activityFactor(1.2)，训练消耗另加 KEEP_BURN
     // v2.4.47：统一走 getPlannedTypeForDate（override→偏移模板），顺延/单日切换全局联动
     function getTodayType() {
       return getPlannedTypeForDate(new Date());
@@ -2550,7 +2570,7 @@ let PRODUCT_LIBRARY = {
     // 目的是「配餐食物克数一个不动」，用户已按旧口径备好一周餐冻冰箱。
     const AVG_TRAIN_BURN = 231;
     // v2.4.47：训练日历统一口径——TRAIN_TEMPLATE_DOW（dow 1..7）+ 全局偏移 trainingShift（顺延训练用）
-    // 顺延1天：今天=昨天的类型（如周三拉→周三休、周四拉），整体后移，训练-休息不连续
+    // 顺延：v2.4.84 起不再做累加式整体后移（改为固定 1 天，并由 dataVersion<20 迁移归零）
     const TRAIN_TEMPLATE_DOW = { 1: 'push', 2: 'rest', 3: 'legs', 4: 'rest', 5: 'pull', 6: 'abs', 7: 'rest' };
     function getPlannedTypeForDOW(dow) {
       const shift = (appData.trainingShift || 0) % 7;
@@ -2584,6 +2604,13 @@ let PRODUCT_LIBRARY = {
       const names = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
       return names.filter((n, i) => ['push', 'pull', 'legs', 'abs'].includes(getPlannedTypeForDOW(i + 1)));
     }
+    // v2.4.84：高碳餐只给 push/pull/legs 三天（周一/三/五）。
+    // 周六（abs 下肢B+核心）吃的是休息日低碳餐 + 一勺练后乳清，不能算进高碳餐天数，
+    // 否则采购清单/周计划会把周六当高碳日多算一份主食。
+    function getHighCarbDayNames() {
+      const names = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+      return names.filter((n, i) => ['push', 'pull', 'legs'].includes(getPlannedTypeForDOW(i + 1)));
+    }
     function getTodayTDEE() {
       const bmr = appData.profile.bmr || 1447;
       const af = appData.profile.activityFactor || 1.2;
@@ -2609,7 +2636,17 @@ let PRODUCT_LIBRARY = {
         return { tdee, trainBurn, totalBurn, intake: 0, deficit: 0, verdict: '🍽️ 今天还没有记录饮食，暂不计算缺口', trained: trainBurn > 0, noIntake: true };
       }
       const deficit = Math.round(totalBurn - intake);
-      const verdict = deficit < 0 ? '⚠️ 摄入超消耗' : (deficit >= 300 && deficit <= 500 ? '✅ 安全减脂缺口（300-500）' : (deficit > 500 ? '⚠️ 缺口偏大（>500）' : '📉 缺口不足（<300）'));
+      // v2.4.84：判定基准改为「设置里的当日缺口」，不再写死 300-500（用户已把三档统一到 400，
+      // 旧文案"300-500 安全区"会让人误以为 438 不在范围内）。
+      const _t = getTodayType();
+      const targetDef = (_t === 'rest') ? (appData.profile.restDeficit || 400)
+        : (_t === 'abs') ? (appData.profile.absDeficit || 400)
+          : (appData.profile.trainDeficit || 400);
+      let verdict;
+      if (deficit < 0) verdict = '⚠️ 摄入超消耗';
+      else if (Math.abs(deficit - targetDef) <= 80) verdict = '✅ 在设定缺口内（' + targetDef + '）';
+      else if (deficit > targetDef) verdict = '⚠️ 缺口偏大（>' + (targetDef + 80) + '）';
+      else verdict = '📉 缺口不足（<' + (targetDef - 80) + '）';
       return { tdee, trainBurn, totalBurn, intake: Math.round(intake), deficit, verdict, trained: trainBurn > 0, noIntake: false };
     }
     
@@ -2976,7 +3013,7 @@ let PRODUCT_LIBRARY = {
       const trainBurn = isRest ? 0 : AVG_TRAIN_BURN;
       // v2.4.53：停止跳绳（关节痛主因）——有氧消耗归零，训练日缺口完全靠 Keep 力量消耗 + 饮食控制
       const aerobicBurn = 0;
-      // 缺口：训练日500 / 休息日400 / 腹肌日266（休息日碳水不低于100g，更科学）
+      // 缺口：训练日/休息日/腹肌日统一 400（v2.4.58）
       const trainDeficit = appData.profile.trainDeficit || 400;
       const restDeficit = appData.profile.restDeficit || 400;
       const absDeficit = appData.profile.absDeficit || 400;
@@ -3008,7 +3045,7 @@ let PRODUCT_LIBRARY = {
     }
 
     // v2.4.53：停跳绳后训练日碳水按热量反推（两种餐统一口径）——
-    // 训练日消耗 = 基准 + 推/拉/腿 Keep 预览平均消耗（169/189/335 → 231），缺口 500，碳水 = 剩余热量
+    // 训练日消耗 = 基准 + 分日 Keep 净消耗（AVG_TRAIN_BURN=231），缺口 400，碳水 = 剩余热量
     function computeDayMacros(dayType) {
       if (dayType === 'rest' || dayType === 'abs') {
         // v2.4.81：必须把 abs 传进去，否则 absDeficit 永远读不到（此前恒传 'rest'，该参数是死的）
@@ -3156,6 +3193,19 @@ let PRODUCT_LIBRARY = {
         ? buildMeal([["乳清蛋白粉", 30]], lib)  // 一勺30g（用户实测）
         : null;
       // v2.2.37：午餐蔬菜动态克数——换蔬菜后按新蔬菜热量调整克数，保持蔬菜总热量≈37kcal
+      // v2.4.85：abs 日的练后乳清必须是「额外一勺」，不能从正餐蛋白里替换掉。
+      // 旧实现让乳清扣掉正餐的鸡胸/琵琶腿 → 三餐只剩约 1081kcal，总热量 1200（目标 1231），
+      // 而消耗按 1631+126=1757 算，缺口变成 557（卡片弹出"可补 157 大卡"）。
+      // 现在把乳清的 P/C/F/kcal 加回 macros，后面 fixedProtein/fixedCarbs/fixedFat 又会把它减掉，
+      // 净效果 = 三餐按休息日原样 + 练后额外一勺 ≈ 1314kcal，缺口 443（≈设计值 400）。
+      if (dayType === 'abs' && postWorkout && postWorkout.sum) {
+        macros = Object.assign({}, macros, {
+          carbs: (macros.carbs || 0) + (postWorkout.sum.carbs || 0),
+          protein: (macros.protein || 0) + (postWorkout.sum.protein || 0),
+          fat: (macros.fat || 0) + (postWorkout.sum.fat || 0),
+          calories: (macros.calories || 0) + (postWorkout.sum.calories || 0)
+        });
+      }
       const lunchVeg1Name = (appData.ingredientSwaps && appData.ingredientSwaps["上海青"]) || "上海青";
       const lunchVeg2Name = (appData.ingredientSwaps && appData.ingredientSwaps["大青椒"]) || "大青椒";
       // 原来蔬菜总热量 ≈ 上海青100g(15kcal) + 大青椒100g(22kcal) = 37kcal
@@ -3228,7 +3278,7 @@ let PRODUCT_LIBRARY = {
       return { carbs: v.carbs, protein: v.protein, fat: v.fat, carbsK: v.carbsK, proteinK: v.proteinK, fatK: v.fatK };
     }
 
-    // 周配餐计划：推/拉/腿/休/推/拉/腹（v2.4.47 起按 trainingShift 偏移生成，顺延训练全局联动）
+    // 周配餐计划：上A/休/下A/休/上B/下B/休（v2.4.47 起按 trainingShift 偏移生成，顺延训练全局联动）
     function generateWeeklyPlanV2() {
       const dayNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
       const dayTypes = {};
@@ -3579,12 +3629,12 @@ let PRODUCT_LIBRARY = {
     // ========== Keep 跟练打卡：记录实际训练时长/消耗并联动 ==========
     function recordWorkout(name, type, duration, calories) {
       const today = getTodayStr();
-      const typeName = { push: "推日", pull: "拉日", legs: "腿日", cardio: "有氧", full_body: "全身训练" }[type] || type || "训练";
+      const typeName = { push: "上A", pull: "上B", legs: "下A", abs: "下B·核心", cardio: "有氧", full_body: "全身训练" }[type] || type || "训练";
       const dur = parseFloat(duration) || 45;
       const kcal = parseFloat(calories) || 300;
       // v2.4.81：防重复——同一天同类型已经打过卡就不再叠加（重复发同一张截图会把消耗记两遍）
       const dup = (appData.trainingRecords || []).some(r => r.date === today && r.type === (type || "full_body"));
-      if (dup) return { success: false, message: "今天已记录过" + typeName + "的训练，未重复计入。如果这次是另一种训练，告诉我具体类型（推/拉/腿）再记。" };
+      if (dup) return { success: false, message: "今天已记录过" + typeName + "的训练，未重复计入。如果这次是另一种训练，告诉我具体类型（上A/下A/上B/下B）再记。" };
       appData.trainingRecords.push({ date: today, type: type || "full_body", name: name || typeName, duration: dur, actualCalories: kcal, fatigue: 8, source: "keep" });
       appData.trainingBurnToday[today] = (appData.trainingBurnToday[today] || 0) + kcal;
       saveData();
@@ -3768,7 +3818,7 @@ let PRODUCT_LIBRARY = {
       if (text.includes("吃了B餐") || text.includes("吃了b餐")) return { type: "eat_meal", mealId: "meal_b", mealType: "dinner" };
       if (text.includes("吃了C餐") || text.includes("吃了c餐")) return { type: "eat_meal", mealId: "meal_c", mealType: "dinner" };
       
-      if (text.includes("练了") && (text.includes("推日") || text.includes("拉日") || text.includes("腿日"))) {
+      if (text.includes("练了") && (text.includes("推日") || text.includes("拉日") || text.includes("腿日") || text.includes("上A") || text.includes("下A") || text.includes("上B") || text.includes("下B"))) {
         let type = null;
         if (text.includes("推日")) type = "push";
         if (text.includes("拉日")) type = "pull";
@@ -3917,7 +3967,7 @@ let PRODUCT_LIBRARY = {
     function handleGeneratePurchase() {
       const list = (appData.weeklyPlan && appData.weeklyPlan.days)
         ? generatePurchaseListV3()
-        : generatePurchaseListV2(generateWeekMealPlan(getWeekTrainingDayNames()));
+        : generatePurchaseListV2(generateWeekMealPlan(getHighCarbDayNames()));
       let msg = "📋 本周采购清单（按商品包装，含早餐食材）：\n\n";
       let totalPrice = 0;
       const categories = {};
@@ -3940,8 +3990,9 @@ let PRODUCT_LIBRARY = {
     
     function handleGenerateWeekPlan() {
       // v2.4.47：训练日/循环随偏移模板动态
-      const trainingDays = getWeekTrainingDayNames();
-      const mealPlan = generateWeekMealPlan(trainingDays);
+      const trainingDays = getWeekTrainingDayNames();       // 有训练的日子（含周六 abs）
+      const highCarbDays = getHighCarbDayNames();           // 只有这三天吃高碳餐
+      const mealPlan = generateWeekMealPlan(highCarbDays);
       const trainingCycle = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"].map((n, i) => getPlannedTypeForDOW(i + 1));
       const days = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
       let msg = "📅 本周训练+饮食计划：\n\n";
@@ -3954,7 +4005,8 @@ let PRODUCT_LIBRARY = {
         msg += `  早餐：${MEAL_LIBRARY[meals.breakfast]?.name || "标准早餐"}\n`;
         msg += `  午餐：${MEAL_LIBRARY[meals.lunch]?.name || "A餐"}\n`;
         msg += `  晚餐：${MEAL_LIBRARY[meals.dinner]?.name || "B餐"}\n`;
-        if (isTraining) msg += `  🔥 训练日热量目标自动上浮\n`;
+        if (highCarbDays.includes(day)) msg += `  🔥 高碳训练日（高碳餐）\n`;
+        else if (isTraining) msg += `  🔥 训练日（吃休息日低碳餐 + 练后乳清）\n`;
         msg += "\n";
       });
       msg += "💡 训练日安排高蛋白高碳水餐，休息日安排清淡低卡餐。\n早餐已纳入全程热量计算和库存联动。";
@@ -4081,7 +4133,7 @@ let PRODUCT_LIBRARY = {
     const AI_TOOLS = [
       { type: "function", function: { name: "record_body", description: "记录今日体重、体脂及身体成分数据（体脂秤全量），自动更新个人参数、基础代谢、热量目标与看板。用户提到称重/体脂秤/体重/体脂/BMI/内脏脂肪/肌肉/水分/骨量/身体得分/身体年龄等时调用", parameters: { type: "object", properties: { weight: { type: "number", description: "体重，单位kg（可选）" }, bodyFat: { type: "number", description: "体脂率，单位%（可选）" }, bmi: { type: "number", description: "BMI（可选）" }, bmr: { type: "number", description: "基础代谢大卡/天（可选，实测值优先）" }, muscle: { type: "number", description: "肌肉量kg（可选）" }, visceralFat: { type: "number", description: "内脏脂肪等级（可选）" }, subcutaneousFat: { type: "number", description: "皮下脂肪%（可选）" }, protein: { type: "number", description: "蛋白质%（可选）" }, muscleRate: { type: "number", description: "骨骼肌率%（可选）" }, leanMass: { type: "number", description: "去脂体重kg（可选）" }, water: { type: "number", description: "水分%（可选）" }, boneMass: { type: "number", description: "骨量kg（可选）" }, bodyScore: { type: "number", description: "身体得分（可选）" }, bodyAge: { type: "number", description: "身体年龄岁（可选）" } } } } },
       { type: "function", function: { name: "record_sleep", description: "记录今日睡眠时长，含评分和建议。用户提到睡眠/睡觉/小时数时调用", parameters: { type: "object", properties: { hours: { type: "number", description: "睡眠小时数" } }, required: ["hours"] } } },
-      { type: "function", function: { name: "record_training", description: "记录完成一次训练（推日/拉日/腿日）。训练日基准消耗已含训练，打卡仅作完成确认与训练记录（不重复叠加热量目标）。用户说练了/训练完成/推日/拉日/腿日时调用", parameters: { type: "object", properties: { type: { type: "string", enum: ["push", "pull", "legs"], description: "训练类型：push=推日(胸肩三头)，pull=拉日(背二头)，legs=腿日" } }, required: ["type"] } } },
+      { type: "function", function: { name: "record_training", description: "记录完成一次训练（上A/上B/下A/下B）。训练日基准消耗已含训练，打卡仅作完成确认与训练记录（不重复叠加热量目标）。用户说练了/训练完成/上A/下A/上B/下B时调用", parameters: { type: "object", properties: { type: { type: "string", enum: ["push", "pull", "legs", "abs"], description: "训练类型：push=上A(胸水平推/肩/三头)，pull=上B(上斜胸/背/二头)，legs=下A(股四头主导)，abs=下B(后侧链+核心)" } }, required: ["type"] } } },
       { type: "function", function: { name: "record_workout", description: "记录Keep跟练完成（用户发Keep训练记录截图或说跟练完/练完打卡）：记录训练名称/类型/时长/实际消耗，联动热量目标上调、练后蛋白质补充建议。用户发Keep/运动App训练截图或说跟练完成时调用", parameters: { type: "object", properties: { name: { type: "string", description: "课程/训练名称（可选）" }, type: { type: "string", enum: ["push", "pull", "legs", "cardio", "full_body"], description: "训练类型" }, duration: { type: "number", description: "训练时长分钟" }, calories: { type: "number", description: "实际消耗大卡" } } } } },
       { type: "function", function: { name: "eat_meal", description: "记录吃了某餐（早餐/A餐/B餐/C餐），扣减对应库存并计入今日摄入热量。用户说吃了/早餐/A餐/B餐/C餐时调用", parameters: { type: "object", properties: { mealName: { type: "string", description: "餐名：早餐 / A餐 / B餐 / C餐" } }, required: ["mealName"] } } },
       { type: "function", function: { name: "record_custom_meal", description: "记录自由描述的餐食（非预设餐）：用户说「午餐150g鸡胸肉200g糙米」「早餐吃了燕麦和鸡蛋」「晚餐吃了什么什么」等带食物+克数的描述时调用，按食材营养估算后写入当日摄入并联动看板。注意：预设餐（早餐/A餐/B餐/C餐）用 eat_meal；餐食照片用截图识别", parameters: { type: "object", properties: { mealType: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"], description: "餐次" }, foods: { type: "array", description: "食物列表", items: { type: "object", properties: { name: { type: "string", description: "食物/食材名称" }, grams: { type: "number", description: "重量克数（估算）" }, kcal: { type: "number", description: "热量千卡（估算）" }, protein: { type: "number", description: "蛋白质g（估算）" }, carbs: { type: "number", description: "碳水g（估算）" }, fat: { type: "number", description: "脂肪g（估算）" } } } } }, required: ["mealType", "foods"] } } },
@@ -4100,9 +4152,9 @@ let PRODUCT_LIBRARY = {
       { type: "function", function: { name: "query_plan_summary", description: "查询当前热量缺口、碳水倍率、今日配餐目标、蛋白脂肪等数据概览。用户问缺口多少、几倍碳水、碳水倍率、热量目标/目标是多少、配餐参数、摄入多少等数据查询问题时调用", parameters: { type: "object", properties: {} } } },
       { type: "function", function: { name: "weekly_review", description: "执行周复盘：对比周初与当前体重，按谭师规则建议下周碳水调整（下降良好保持/不明显减15g/上升减25g），并记录历史。用户说复盘/周总结/本周效果/该调整吗时调用", parameters: { type: "object", properties: {} } } },
       { type: "function", function: { name: "update_ingredient", description: "更新食材库中某食材的价格/营养/库存（用户说某食材涨价了/多少钱/多少大卡/买回来多少时调用），无则新增。修改后配餐成本与采购自动联动。注意：stockGrams 填克数，用户说的非克单位（升/毫升/斤/罐/盒）先调用 convert_unit 换算", parameters: { type: "object", properties: { name: { type: "string", description: "食材名称" }, price: { type: "number", description: "价格元（可选）" }, unit: { type: "string", description: "计价单位如500g/1L（可选）" }, proteinPer100: { type: "number", description: "每100g蛋白质g（可选）" }, carbsPer100: { type: "number", description: "每100g碳水g（可选）" }, fatPer100: { type: "number", description: "每100g脂肪g（可选）" }, kcalPer100: { type: "number", description: "每100g热量kcal（可选）" }, stockGrams: { type: "number", description: "现有库存克数（非克单位先 convert_unit 换算）" } }, required: ["name"] } } },
-      { type: "function", function: { name: "update_training", description: "修改训练库并真正持久化（不是只口头建议）：用户说新增了器材/要增加动作/调整动作/换动作/删除动作/训练计划改动时调用。例：「增加哑铃弯举」「把坐姿哑铃推举改成站姿哑铃推举」「推日加一个动作」「我买了龙门架」", parameters: { type: "object", properties: { day: { type: "string", description: "训练日：推日/拉日/腿日" }, action: { type: "string", enum: ["add", "remove", "modify"], description: "add=新增动作，remove=删除动作，modify=修改动作" }, exercise: { type: "object", description: "动作信息（name 必须为 Keep 可搜索的同名动作）", properties: { name: { type: "string", description: "动作名（Keep实名）" }, target: { type: "string", description: "锻炼部位" }, sets: { type: "number", description: "组数" }, reps: { type: "string", description: "次数/次数范围" }, rest: { type: "string", description: "组间休息" }, beginnerWeight: { type: "string", description: "起始重量建议" }, tips: { type: "string", description: "要点提示" } } } }, required: ["day", "action", "exercise"] } } },
+      { type: "function", function: { name: "update_training", description: "修改训练库并真正持久化（不是只口头建议）：用户说新增了器材/要增加动作/调整动作/换动作/删除动作/训练计划改动时调用。例：「增加哑铃弯举」「把坐姿哑铃推举改成站姿哑铃推举」「推日加一个动作」「我买了龙门架」", parameters: { type: "object", properties: { day: { type: "string", description: "训练日：上A/上B/下A/下B（也认 推日/拉日/腿日/腹肌日）" }, action: { type: "string", enum: ["add", "remove", "modify"], description: "add=新增动作，remove=删除动作，modify=修改动作" }, exercise: { type: "object", description: "动作信息（name 必须为 Keep 可搜索的同名动作）", properties: { name: { type: "string", description: "动作名（Keep实名）" }, target: { type: "string", description: "锻炼部位" }, sets: { type: "number", description: "组数" }, reps: { type: "string", description: "次数/次数范围" }, rest: { type: "string", description: "组间休息" }, beginnerWeight: { type: "string", description: "起始重量建议" }, tips: { type: "string", description: "要点提示" } } } }, required: ["day", "action", "exercise"] } } },
       { type: "function", function: { name: "query_ingredient_lib", description: "查询食材营养库（含用户上传商品），返回食材列表与营养/价格", parameters: { type: "object", properties: { category: { type: "string", description: "类别筛选：碳水主食/蛋白/蔬菜/脂肪/水果（可选）" } } } } },
-      { type: "function", function: { name: "update_profile_setting", description: "更新个人基础参数（热量缺口/体重/体脂/每周运动时长/蛋白系数），修改后自动重新生成周配餐并联动看板。用户说缺口改/热量缺口/调低缺口/体重新/体脂新/运动时长改/调整参数时调用", parameters: { type: "object", properties: { calorieDeficit: { type: "number", description: "热量缺口大卡（当前阶段安全区300-500）" }, weight: { type: "number", description: "体重kg" }, bodyFat: { type: "number", description: "体脂%" }, weekHours: { type: "string", description: "每周运动时长档位：2-3/4-5/6-7/8-9" }, proteinCoefficient: { type: "number", description: "蛋白系数g/kg（1.2-2.0）" }, carbMultiplier: { type: "number", description: "训练日碳水倍率g/kg（2.2-3.5；当前阶段2.5，复盘后可按需调回3.0）" } } } } }
+      { type: "function", function: { name: "update_profile_setting", description: "更新个人基础参数（热量缺口/体重/体脂/每周运动时长/蛋白系数），修改后自动重新生成周配餐并联动看板。用户说缺口改/热量缺口/调低缺口/体重新/体脂新/运动时长改/调整参数时调用", parameters: { type: "object", properties: { calorieDeficit: { type: "number", description: "当日热量缺口大卡（当前 400）" }, weight: { type: "number", description: "体重kg" }, bodyFat: { type: "number", description: "体脂%" }, weekHours: { type: "string", description: "每周运动时长档位：2-3/4-5/6-7/8-9" }, proteinCoefficient: { type: "number", description: "蛋白系数g/kg（1.2-2.0）" }, carbMultiplier: { type: "number", description: "训练日碳水倍率g/kg（保留字段；当前配餐由热量反推，倍率只作展示）" } } } } }
     ];
 
     async function executeToolCall(name, args) {
@@ -4123,7 +4175,7 @@ let PRODUCT_LIBRARY = {
         }
         case "record_training": {
           const t = String(args.type || "").toLowerCase();
-          if (!["push", "pull", "legs"].includes(t)) return { success: false, message: "训练类型需为 push/pull/legs（推日/拉日/腿日）" };
+          if (!["push", "pull", "legs", "abs"].includes(t)) return { success: false, message: "训练类型需为 push/pull/legs/abs（上A/上B/下A/下B）" };
           return quickRecordTraining(t);
         }
         case "record_workout": {
@@ -4312,8 +4364,16 @@ let PRODUCT_LIBRARY = {
           const uday = String(args.day || '').trim();
           const uact = String(args.action || '').trim();
           const uex = args.exercise || {};
-          const ukey = uday.includes('推') ? 'push' : uday.includes('拉') ? 'pull' : uday.includes('腿') ? 'legs' : null;
-          if (!ukey) return { success: false, message: "训练日需为 推日/拉日/腿日" };
+          // v2.4.84：训练日已改为上下肢两分化，映射要认 上A/上B/下A/下B，旧称保留兼容
+          const ukey = /上\s*A/i.test(uday) ? 'push'
+            : /上\s*B/i.test(uday) ? 'pull'
+            : /下\s*A/i.test(uday) ? 'legs'
+            : /下\s*B/i.test(uday) ? 'abs'
+            : uday.includes('推') ? 'push'
+            : uday.includes('拉') ? 'pull'
+            : uday.includes('腿') ? 'legs'
+            : uday.includes('腹') ? 'abs' : null;
+          if (!ukey) return { success: false, message: "训练日需为 上A/上B/下A/下B（旧称 推日/拉日/腿日/腹肌日 也认）" };
           const ulib = TRAINING_LIBRARY[ukey];
           if (!ulib || !ulib.exercises) return { success: false, message: "训练库缺少" + uday + "的数据" };
           const uname = String(uex.name || '').trim();
@@ -4381,13 +4441,13 @@ let PRODUCT_LIBRARY = {
       msg += "· 身体：体重 " + p.weight + "kg / 体脂 " + p.bodyFat + "% / 基础代谢 " + p.bmr + " 大卡\n";
       msg += "· 每周运动时长 " + p.weekHours + " 小时（谭师档位）\n\n";
       msg += "【碳水倍率】\n";
-      msg += "· 训练日（推/拉/腿）：碳水 " + t.carbsK + "g/kg → " + t.carbs + "g\n";
+      msg += "· 训练日（上A/下A/上B）：碳水 " + t.carbsK + "g/kg → " + t.carbs + "g\n";
       msg += "· 休息日：碳水 " + rest.carbsK + "g/kg → " + rest.carbs + "g（刻意低碳，管理血糖）\n";
       msg += "· 蛋白 " + p.proteinCoefficient + "g/kg → " + t.protein + "g / 脂肪 " + t.fatK + "g/kg → " + t.fat + "g（全天固定）\n\n";
       msg += "【热量缺口】\n";
       msg += "· 估算每日消耗 TDEE ≈ " + tdee + " 大卡（BMR×1.2" + (getTodayType() === 'rest' ? "" : " + 力量训练消耗（Keep 预览）") + "，训练日含训练；已停跳绳）\n";
       msg += "· 今日（" + todayType + "）目标 " + target + " 大卡 → 当日缺口约 " + Math.max(0, tdee - target) + " 大卡\n";
-      msg += "· 本周平均目标 " + weekAvg + " 大卡 → 平均缺口约 " + Math.max(0, tdee - weekAvg) + " 大卡（当前阶段安全缺口 300-500，保肌优先）\n";
+      msg += "· 本周平均目标 " + weekAvg + " 大卡 → 平均缺口约 " + Math.max(0, tdee - weekAvg) + " 大卡（当前设定缺口 400，保肌优先）\n";
       if (weekPlan && weekPlan.weekStart) msg += "\n本周配餐起始日 " + weekPlan.weekStart + "（起始体重 " + weekPlan.weekStartWeight + "kg）";
       return { success: true, message: msg };
     }
@@ -4485,14 +4545,14 @@ let PRODUCT_LIBRARY = {
         appData.profile.proteinCoefficient = num(args.proteinCoefficient);
         updates.push("蛋白系数=" + appData.profile.proteinCoefficient + "g/kg");
       }
-      if (!updates.length) return { success: false, message: "请告诉我具体要调整什么：缺口（200-300）、体重、体脂、每周运动时长或蛋白系数，例如「缺口改成300」" };
+      if (!updates.length) return { success: false, message: "请告诉我具体要调整什么：缺口（当前 400）、体重、体脂、每周运动时长或蛋白系数，例如「缺口改成400」" };
       // 参数变化 → 重算周配餐，联动看板
       if (appData.weeklyPlan && appData.weeklyPlan.days) generateWeeklyPlanV2();
       saveData();
       const t = getTanshiMacrosV2();
       const rest = computeDayMacros('rest');
       const absMacros = computeDayMacros('abs');
-      return { success: true, message: "已调整：" + updates.join("，") + "\n\n已按新参数重新生成周配餐：\n· 训练日目标：碳水" + t.carbs + "g / 蛋白" + t.protein + "g / 脂肪" + t.fat + "g / " + t.calories + "kcal\n· 休息日碳水 " + rest.carbsK + "g/kg（约" + rest.carbs + "g），腹肌日" + absMacros.carbsK + "g/kg（约" + absMacros.carbs + "g）\n去「饮食 → 本周配餐」查看最新计划，看板今日目标已同步" };
+      return { success: true, message: "已调整：" + updates.join("，") + "\n\n已按新参数重新生成周配餐：\n· 训练日目标：碳水" + t.carbs + "g / 蛋白" + t.protein + "g / 脂肪" + t.fat + "g / " + t.calories + "kcal\n· 休息日碳水 " + rest.carbsK + "g/kg（约" + rest.carbs + "g），下B日" + absMacros.carbsK + "g/kg（约" + absMacros.carbs + "g）\n去「饮食 → 本周配餐」查看最新计划，看板今日目标已同步" };
     }
 
     async function callAI(prompt, imageBase64 = null, searchResults = null, opts = {}) {
@@ -4517,14 +4577,14 @@ let PRODUCT_LIBRARY = {
 - 今日已摄入：${Math.round(daily.calories)}大卡
 - 每日蛋白目标：${getTodayProteinTarget()}g
 - 估算今日消耗TDEE：约 ${getTodayTDEE()} 大卡（BMR×活动系数${(appData.profile.activityFactor || 1.2)}${(getTodayType() === 'rest' ? '' : ' + Keep 力量预览消耗')}，与配餐同一口径；已停跳绳）
-- 由此今日实际热量缺口：约 ${Math.max(0, getTodayTDEE() - target)} 大卡（当前阶段安全区 300-500，超 550 优先加碳水而不是继续压热量）
+- 由此今日实际热量缺口：约 ${Math.max(0, getTodayTDEE() - target)} 大卡（当前设定 400，超 500 优先加碳水而不是继续压热量）
 - 缺口参考字段：${appData.profile.calorieDeficit}大卡（用户可调，实际缺口以TDEE-目标为准）${appData.profile.latestBodyComp ? `\n- 最近体测（${appData.profile.latestBodyComp.date}）：BMI ${appData.profile.latestBodyComp.bmi || '-'}，骨骼肌率 ${appData.profile.latestBodyComp.muscleRate || '-'}%，内脏脂肪 ${appData.profile.latestBodyComp.visceralFat || '-'}，水分 ${appData.profile.latestBodyComp.water || '-'}%，骨量 ${appData.profile.latestBodyComp.boneMass || '-'}kg，身体年龄 ${appData.profile.latestBodyComp.bodyAge || '-'}岁` : ''}
 
 【配餐模式 v2：周节点循环】
 1. 以周为节点：周初生成一周配餐计划（周一生成，存于 weeklyPlan），每天按计划吃，周末做周复盘（reviewWeekly：对比周初体重与当前体重，决定下周碳水调整）
 2. 一周结构（实际排期，勿写错）：${getWeekTemplateDesc()}；周一上肢A→周三下肢A（股四主导）→周五上肢B（上斜与手臂）→周六下肢B（后侧链+核心），每大肌群每周2练（注意：用户顺延训练后，以当前周模板为准）
 3. 训练日碳水=按训练日热量目标反推（总消耗−400缺口−蛋白−脂肪后÷4），不是简单倍率×体重；休息日碳水同理按休息日热量反推（约84g）；蛋白2.0g/kg、脂肪0.8g/kg全天固定。用户说「碳水改成X倍」→ 调 profile.carbOverrideK 并重新配餐（该值仅展示用）
-3b. 当用户说「调整/调低/按建议来/改缺口/热量改」等（尤其上下文涉及缺口偏大、训练欲望低、掉秤快、犯困），必须调用 update_profile_setting 真正执行修改（缺口建议200-300），不得只回复方向让用户再选
+3b. 当用户说「调整/调低/按建议来/改缺口/热量改」等（尤其上下文涉及缺口偏大、训练欲望低、掉秤快、犯困），必须调用 update_profile_setting 真正执行修改（缺口按当前设定 400，除非用户明确要求改），不得只回复方向让用户再选
 3c. 当用户问「缺口多少/几倍碳水/碳水倍率/热量目标/配餐参数/摄入多少」等数据查询，调用 query_plan_summary 直接给出计算好的数字；不要用 generate_week_plan_v2（那是生成/重算周餐用的）
 4. 当前固定三餐体系（v2.1+，用户定制；配餐营养=熟后口径，采购清单和商品库=生重口径）：
    - 早餐（每日现做，微波中高火3分钟）：燕麦45g+生全蛋1个+南瓜子仁10g+巴西莓粉5g（替代蓝莓）+纯牛奶250g
@@ -4538,7 +4598,7 @@ let PRODUCT_LIBRARY = {
 
 【谭师减脂方法论（回答减脂/饮食问题时优先参考）】
 1. 减脂≠减重：别追求掉秤速度，生活化减脂才能长期坚持；薄肌阶段优先保肌肉、看线条与体脂而非体重
-2. 温和缺口：热量缺口 200-300 大卡更保肌肉（用户当前缺口 ${appData.profile.calorieDeficit} 大卡，若觉乏力/易怒/训练欲望低，建议调低到 200-300）
+2. 缺口口径：训练日/休息日 400 大卡（用户设定值），已在 1231→1438 / 1195 的实吃口径下逐日跑出 436~443；若悉乏力/易怒/训练欲望低，建议调低到 350，不要动配餐克数
 3. 按运动量定营养素（g/kg 体重）：每周运动 2-3h → 碳水2.2/蛋白1.4/脂肪0.8；4-5h → 2.5/1.6/0.8；6-7h → 3.0/1.88/0.8；8-9h → 3.5/1.8/0.8（女生碳水略低、脂肪+0.15-0.2）
 4. 训练日碳水按热量反推（当前约3.3g/kg）；休息日约1.5-1.7g/kg（热量受蛋白脂肪约束自然低于目标倍率，属正常）；平台期才考虑碳循环（40天固定版+高碳日）
 5. 碳水是调节工具：馋干净碳水→小幅加碳；没胃口/反胃→减碳；饿到发虚/心慌→马上补碳；碳水下降明显→保持，不明显→减15-20g，上升→减25g
@@ -4756,6 +4816,14 @@ let PRODUCT_LIBRARY = {
       }
       document.getElementById('dash-bmr').textContent = appData.profile.bmr;
       document.getElementById('dash-today-target').textContent = getTodayTargetCalories();
+      // v2.4.84：缺口说明跟着设置走，不再写死文案
+      const _defNote = document.getElementById('today-deficit-note');
+      if (_defNote) {
+        const _td = appData.profile.trainDeficit || 400;
+        const _rd = appData.profile.restDeficit || 400;
+        const _todayDef = getTodayType() === 'rest' ? _rd : _td;
+        _defNote.textContent = '目标缺口 ' + _td + ' 大卡/天（训练日与休息日同口径）· 今日设定 ' + _todayDef + ' 大卡（可在设置里改）';
+      }
       renderBodyComposition();
       // v2.2.4 体脂秤每日打卡状态（打开项引导）
       const todayKey = getTodayStr();
@@ -4814,7 +4882,7 @@ let PRODUCT_LIBRARY = {
       const wPlan = appData.weeklyPlan;
       const dNames = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
       const dayName = dNames[today.getDay()];
-      const typeNames2 = { push: "推日", pull: "拉日", legs: "腿日", rest: "休息日", abs: "腹肌日" };
+      const typeNames2 = { push: "上A", pull: "上B", legs: "下A", rest: "休息日", abs: "下B·核心" };
       if (wPlan && wPlan.days && wPlan.days[dayName]) {
         document.getElementById('dash-week-plan-status').textContent = "已生成";
         // v2.4.81：今日类型走 getTodayType()，与缺口/训练页同口径（单日覆盖也算）
@@ -5152,7 +5220,7 @@ let PRODUCT_LIBRARY = {
       const prevShift = appData.trainingShift || 0;
       appData.trainingShift = isReset ? 0 : 1;
       if (!isReset && prevShift === 1) {
-        alert('当前已经是「顺延1天」状态（腹肌日已后移一天），无需重复操作。\n如需还原，点右边的「↩ 恢复」。');
+        alert('当前已经是「顺延1天」状态（下B 已后移一天），无需重复操作。\n如需还原，点右边的「↩ 恢复」。');
       }
       // 重新生成本周配餐（dayType 随偏移变化，配餐卡/看板/缺口一致）
       // 关键：按「本周起始体重」口径重算，避免当前体重变化导致已做好的餐盒克数漂移
@@ -5188,7 +5256,7 @@ let PRODUCT_LIBRARY = {
       const startDow = firstDay.getDay() || 7;
       const daysInMonth = new Date(year, month + 1, 0).getDate();
       const dowType = (dow) => getPlannedTypeForDOW(dow);
-      // 有氧日：推/拉/腿训练日早上空腹跳绳 30min/3000个（v2.4.47 跟随训练日，不再写死周一三五）
+      // 有氧日：已停跳绳（v2.4.53 关节痛），此段保留仅作历史说明
       const cardioDays = null;
       const overrides = appData.trainingDayOverrides || {};
       let html = '';
@@ -5263,7 +5331,7 @@ let PRODUCT_LIBRARY = {
           </div>
           <div id="${gridId}" class="grid grid-cols-7 gap-1"></div>
           <div class="flex gap-3 mt-3 text-xs flex-wrap">
-            <span class="flex items-center gap-1"><span class="w-3 h-3 bg-blue-500 rounded"></span>推/拉/腿</span>
+            <span class="flex items-center gap-1"><span class="w-3 h-3 bg-blue-500 rounded"></span>训练日</span>
             <span class="flex items-center gap-1"><span class="w-3 h-3 bg-purple-500 rounded"></span>腹肌</span>
             <span class="flex items-center gap-1"><span class="w-3 h-3 bg-gray-200 rounded"></span>休息</span>
             <span class="flex items-center gap-1"><span class="w-3 h-3 bg-green-500 rounded-full"></span>今天</span>
@@ -5330,7 +5398,7 @@ let PRODUCT_LIBRARY = {
           </div>`;
       }
       const dayOrder = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-      const typeNames = { push: "推日", pull: "拉日", legs: "腿日", rest: "休息", abs: "腹肌日" };
+      const typeNames = { push: "上A", pull: "上B", legs: "下A", rest: "休息", abs: "下B·核心" };
       // v2.4.82：周计划是「生成那一刻的快照」——dayType 可能来自旧模板（比如某次顺延训练时生成、
       // 之后又恢复了默认），于是出现「周日还标着腹肌日、午餐碳水却按休息日」这种自相矛盾的卡片。
       // 渲染前统一按当前模板对齐；类型不一致就按同日类型重算这一天的餐次（同体重同参数，克数完全一致）。
@@ -5385,9 +5453,14 @@ let PRODUCT_LIBRARY = {
         const meals = day.meals;
         return ['breakfast', 'lunch', 'dinner', 'postWorkout'].reduce((acc, k) => {
           const m = meals[k];
-          if (m && m.sum) { acc.carbs += m.sum.carbs || 0; acc.protein += m.sum.protein || 0; acc.fat += m.sum.fat || 0; }
+          if (m && m.sum) {
+            acc.carbs += m.sum.carbs || 0;
+            acc.protein += m.sum.protein || 0;
+            acc.fat += m.sum.fat || 0;
+            acc.calories += m.sum.calories || 0;   // v2.4.84：卡片标题与缺口提醒要用实际入口热量
+          }
           return acc;
-        }, { carbs: 0, protein: 0, fat: 0 });
+        }, { carbs: 0, protein: 0, fat: 0, calories: 0 });
       };
       let trainMacros = null, restMacros = null;
       dayOrder.forEach(d => {
@@ -5413,12 +5486,12 @@ let PRODUCT_LIBRARY = {
             <div class="text-xs opacity-80">${plan.weekStart} 起 · 基准体重 ${plan.weekStartWeight}kg</div>
           </div>
           <div class="text-xl font-bold">训练日 碳${trainMacros.carbs}g / 蛋${trainMacros.protein}g / 脂${trainMacros.fat}g · ${trainMacros.calories}kcal</div>
-          <div class="text-sm opacity-90 mt-0.5">休息日 碳${restMacros.carbs}g / 蛋${restMacros.protein}g / 脂${restMacros.fat}g · ${restMacros.calories}kcal（周六腹肌日同休息日餐 + 练后乳清）</div>
+          <div class="text-sm opacity-90 mt-0.5">休息日 碳${restMacros.carbs}g / 蛋${restMacros.protein}g / 脂${restMacros.fat}g · ${restMacros.calories}kcal（下B 日同休息日餐 + 练后乳清）</div>
           <div class="text-xs opacity-90 mt-1">一周食材参考成本约 ${weekCost.toFixed(1)} 元（按商品库现价）</div>
           <div class="mt-2 bg-white/15 rounded-xl px-3 py-2 text-xs leading-relaxed">
             <div class="font-medium opacity-95">📅 训练周排布（程序实际执行的口径）</div>
             <div class="opacity-90 mt-0.5">${['周一','周二','周三','周四','周五','周六','周日'].map((n, i) => n + (typeNames[getPlannedTypeForDOW(i + 1)] || '')).join(' · ')}</div>
-            ${(appData.trainingShift || 0) !== 0 ? '<div class="mt-1 bg-amber-300/30 rounded-lg px-2 py-1 text-amber-50">⚠ 训练周已顺延 <b>' + (appData.trainingShift % 7) + '</b> 天，以上是顺延后的真实排布（所以腹肌日不一定在周六）。<a href="javascript:void(0)" onclick="shiftTrainingPlan(0)" class="underline font-medium">点此恢复默认周</a></div>' : ''}
+            ${(appData.trainingShift || 0) !== 0 ? '<div class="mt-1 bg-amber-300/30 rounded-lg px-2 py-1 text-amber-50">⚠ 训练周已顺延 <b>' + (appData.trainingShift % 7) + '</b> 天，以上是顺延后的真实排布（所以下B 不一定在周六）。<a href="javascript:void(0)" onclick="shiftTrainingPlan(0)" class="underline font-medium">点此恢复默认周</a></div>' : ''}
           </div>
           <div class="mt-2 bg-white/15 rounded-xl px-3 py-2 text-xs leading-relaxed">
             <div class="font-medium opacity-95">📊 当前实际倍率（按 ${weight}kg 体重）</div>
@@ -5438,6 +5511,10 @@ let PRODUCT_LIBRARY = {
         if (!dayPlan || !dayPlan.meals) return;
         const t = dayPlan.dayType;
         const m = dayPlan.macros || {};
+        // v2.4.84：标题必须显示「这一天的餐实际总和」，不能再用 macros（理论值）。
+        // 旧版训练日卡片写 1462kcal、实际吃 1438；腹肌日写 1231kcal、实际吃 1319（漏了练后乳清）——
+        // 用户按卡片数就永远对不上盘里的东西。
+        const act = sumDayMacros(dayPlan);
         const bf = dayPlan.meals.breakfast, lu = dayPlan.meals.lunch, di = dayPlan.meals.dinner, po = dayPlan.meals.postWorkout;
         // v2.4.49：餐食/sum 缺失保护（数据异常时不崩，显示0或数据缺失）
         const safeSum = (meal) => (meal && meal.sum) ? meal.sum : { calories: 0 };
@@ -5460,7 +5537,7 @@ let PRODUCT_LIBRARY = {
           <div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
             <div class="flex items-center justify-between mb-2">
               <div class="font-bold">${day} <span class="text-xs text-blue-500 ml-1">${typeNames[t] || t}</span></div>
-              <div class="text-xs text-gray-400">${(m.calories || 0)}kcal 碳${(m.carbs || 0)}g 蛋${(m.protein || 0)}g 脂${(m.fat || 0)}g</div>
+              <div class="text-xs text-gray-400">${act.calories}kcal 碳${act.carbs}g 蛋${act.protein}g 脂${act.fat}g</div>
             </div>
             <div class="space-y-1.5 text-sm text-gray-600">
               <div><span class="text-amber-600 font-medium">早</span> ${fmtItems(bf, 'raw')} <span class="text-xs text-gray-400">${safeSum(bf).calories || 0}kcal ${safeCost(bf) ? '· ' + safeCost(bf) + '元' : ''}</span></div>
@@ -5469,15 +5546,24 @@ let PRODUCT_LIBRARY = {
               ${po ? '<div><span class="text-emerald-600 font-medium">练后</span> ' + fmtItems(po, 'cooked') + ' <span class="text-xs text-emerald-500">力量训练后30分钟内喝</span> <span class="text-xs text-gray-400">' + (safeSum(po).calories || 0) + 'kcal · ' + (safeCost(po) || 0) + '元</span></div>' : ''}
             </div>
             ${(() => {
-              // v2.4.53：缺口提醒用纯 Keep 力量口径（停跳绳），训练日 = 基准 + Keep预览
+              // v2.4.84 重写：①缺口必须用「当天实际餐食总和」（act.calories），旧版用 macros 理论值；
+              // ②判定基准改为「设置里的当日缺口」（训练日/休息日/腹肌日各 400），不再拿旧的 500 当目标——
+              // 旧逻辑对腹肌日会算成 526 大卡并提示"补 26 大卡"，那条提醒完全是过时口径的产物。
               const burnInfo = getTanshiMacrosV2(t);
               const budget = (t === 'rest') ? burnInfo.restBurn : burnInfo.restBurn + (KEEP_BURN[t] != null ? KEEP_BURN[t] : AVG_TRAIN_BURN);
-              const deficitKcal = budget - m.calories;
-              if (deficitKcal <= 520) return '';
-              const extra = deficitKcal - 500;
-              const carbG = Math.round(extra / 4);
-              const tip = t === 'abs' ? '如半个苹果或一小把南瓜子仁（约5g）' : '如熟米饭约130g（≈150kcal/33g碳水）或1根香蕉（≈105kcal/27g碳水）';
-              return `<div class="mt-2 text-xs bg-amber-50 rounded-lg p-2 text-amber-700">💡 今日预算缺口约 <b>${deficitKcal} 大卡</b>（略偏大），可适当补充约 <b>${extra} 大卡</b>（≈${carbG}g 碳水：${tip}）把缺口稳在 500 左右</div>`;
+              const deficitKcal = Math.round(budget - (act.calories || 0));
+              const targetDef = (t === 'rest') ? (appData.profile.restDeficit || 400)
+                : (t === 'abs') ? (appData.profile.absDeficit || 400)
+                  : (appData.profile.trainDeficit || 400);
+              const gap = deficitKcal - targetDef;
+              // 与设定缺口偏差 ≤60 视为一致，不打扰
+              if (Math.abs(gap) <= 60) return '';
+              const abG = Math.round(Math.abs(gap) / 4);
+              const tipLow = (t === 'abs' || t === 'rest') ? '如半个苹果或一小把南瓜子仁（约5g）' : '如熟米饭约130g（≈150kcal/33g碳水）或1根香蕉（≈105kcal/27g碳水）';
+              if (gap > 0) {
+                return `<div class="mt-2 text-xs bg-amber-50 rounded-lg p-2 text-amber-700">💡 今日缺口约 <b>${deficitKcal} 大卡</b>，比设定的 ${targetDef} 多 <b>${gap}</b> 大卡，可补约 ${gap} 大卡（≈${abG}g 碳水：${tipLow}）</div>`;
+              }
+              return `<div class="mt-2 text-xs bg-sky-50 rounded-lg p-2 text-sky-700">💡 今日缺口约 <b>${deficitKcal} 大卡</b>，比设定的 ${targetDef} 少 <b>${-gap}</b> 大卡，这一餐可以少吃约 ${-gap} 大卡（≈${abG}g 碳水）</div>`;
             })()}
           </div>`;
       });
@@ -5541,7 +5627,7 @@ let PRODUCT_LIBRARY = {
                   };
                   return groups.map(g => {
                     const isRest = g.key === 'rest';
-                    const lbl = isRest ? '低碳餐 · 休息日/腹肌日' : '高碳餐 · 训练日';
+                    const lbl = isRest ? '低碳餐 · 休息日 / 下B' : '高碳餐 · 上A / 上B / 下A';
                     const sl = g.sample.meals.lunch, sd = g.sample.meals.dinner;
                     return `<div class="${isRest ? 'bg-gray-50' : 'bg-blue-50'} rounded-lg p-2">
                       <div class="text-xs font-medium ${isRest ? 'text-gray-700' : 'text-blue-700'} mb-1">【${lbl} · ${g.days.length}份 · ${g.days.join('/')}】</div>
@@ -5551,7 +5637,7 @@ let PRODUCT_LIBRARY = {
                   }).join('');
                 })()}
               </div>
-              <div class="text-xs text-gray-500 mt-2">每份克数以「本周配餐」实际数据为准（熟重口径）；高碳餐 = ${getWeekTrainingDayNames().join('、')}训练日吃，低碳餐 = 其余天数吃（含腹肌日）</div>
+              <div class="text-xs text-gray-500 mt-2">每份克数以「本周配餐」实际数据为准（熟重口径）；高碳餐 = ${getHighCarbDayNames().join('、')}吃，低碳餐 = 其余 ${7 - getHighCarbDayNames().length} 天吃（周六下B 那天低碳 + 练后乳清）</div>
             </div>
             <div class="bg-white rounded-xl p-3">
               <div class="font-medium text-emerald-700 mb-1">💪 练后餐 · 训练日 · 力量训练后30分钟内</div>
@@ -5567,13 +5653,13 @@ let PRODUCT_LIBRARY = {
               <div class="font-medium text-blue-700 mb-2">📦 备餐完成 → 手动入库</div>
               <div class="grid grid-cols-2 gap-2 text-sm">
                 <div class="bg-white rounded-lg p-2">
-                  <div class="text-xs text-gray-500 mb-1">高碳餐（推/拉/腿训练日 · 3份）</div>
+                  <div class="text-xs text-gray-500 mb-1">高碳餐（训练日 · 3 份）</div>
                   <div class="text-sm">午餐：<span id="stock-lunch-train">${appData.mealStock?.lunch_train || 0}</span> 份</div>
                   <div class="text-sm mb-2">晚餐：<span id="stock-dinner-train">${appData.mealStock?.dinner_train || 0}</span> 份</div>
                   <button class="text-xs bg-blue-500 text-white px-2 py-1 rounded" onclick="manualStockIn('train')">+ 入库</button>
                 </div>
                 <div class="bg-white rounded-lg p-2">
-                  <div class="text-xs text-gray-500 mb-1">低碳餐（休息日3份 + 周六腹肌餐1份）</div>
+                  <div class="text-xs text-gray-500 mb-1">低碳餐（休息日 3 份 + 下B 1 份，下B 那份额外带练后乳清）</div>
                   <div class="text-sm">午餐：<span id="stock-lunch-rest">${appData.mealStock?.lunch_rest || 0}</span> 份</div>
                   <div class="text-sm mb-2">晚餐：<span id="stock-dinner-rest">${appData.mealStock?.dinner_rest || 0}</span> 份</div>
                   <button class="text-xs bg-blue-500 text-white px-2 py-1 rounded" onclick="manualStockIn('rest')">+ 入库</button>
@@ -5743,7 +5829,7 @@ let PRODUCT_LIBRARY = {
       // v2.2.6：目标 = 当天配餐实际宏量（含练后餐），与「吃满配餐」完全一致
       const target = getTodayPlanMacros();
       const daily = calculateDailyIntake(today);
-      const typeNames = { push: '推日', pull: '拉日', legs: '腿日', rest: '休息日', abs: '腹肌日' };
+      const typeNames = { push: '上A', pull: '上B', legs: '下A', rest: '休息日', abs: '下B·核心' };
       const leftKcal = Math.max(0, target.calories - daily.calories);
       const mealTitle = (key, label) => {
         const meal = dayPlan ? dayPlan.meals[key] : null;
@@ -6186,7 +6272,7 @@ let PRODUCT_LIBRARY = {
         saveData();
       } else {
         setTimeout(() => {
-          const fallbackMsg = "收到～你可以试试这些指令：\n\n• 「体重72kg体脂18%」记录身体数据\n• 「睡了7.5小时」记录睡眠\n• 「吃了早餐」记录早餐\n• 「生成周计划」生成训练+饮食方案\n• 「生成采购清单」算出要买的食材\n• 「练了推日」记录训练，自动上调热量目标\n\n配置API密钥后可智能对话和截图识别～";
+          const fallbackMsg = "收到～你可以试试这些指令：\n\n• 「体重72kg体脂18%」记录身体数据\n• 「睡了7.5小时」记录睡眠\n• 「吃了早餐」记录早餐\n• 「生成周计划」生成训练+饮食方案\n• 「生成采购清单」算出要买的食材\n• 「练了上A」记录训练，自动上调热量目标\n\n配置API密钥后可智能对话和截图识别～";
           addMessage('assistant', fallbackMsg);
           (appData.chatHistory = appData.chatHistory || []).push({ role: "assistant", content: fallbackMsg });
           saveData();
@@ -6650,11 +6736,11 @@ let PRODUCT_LIBRARY = {
         setTimeout(() => {
           addMessage('assistant', `欢迎使用健身减脂智能体 v${VERSION} · 薄肌计划
 
-已为你自动生成一周配餐计划（推/拉/腿/休/推/拉/腹），去「饮食 → 本周配餐」查看每日三餐。
+已为你自动生成一周配餐计划（上A / 休 / 下A / 休 / 上B / 下B / 休），去「饮食 → 本周配餐」查看每日三餐。
 
 我是你的私人教练+营养师，可以帮你：
 • 周循环配餐：按谭师系数自动搭配一周三餐（训练日高碳/休息日低碳）
-• 训练计划：三分化+腹肌，Keep 实名动作，跟练后截图自动打卡
+• 训练计划：上下肢两分化（上A/下A/上B/下B）+ 核心，Keep 实名动作，跟练后截图自动打卡
 • 体测联动：体脂秤截图全量识别，周复盘自动调下周碳水
 • 食材/商品库：上传买菜截图自动入库，配餐、采购、成本全部联动
 • 餐食记录：发餐食照片自动估算热量，联动当日剩余
