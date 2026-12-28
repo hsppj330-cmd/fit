@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.80";
+    const VERSION = "2.4.81";
     const DATA_VERSION = 19;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2176,6 +2176,11 @@ let PRODUCT_LIBRARY = {
         data.weeklyPlan = null;
         data.dataVersion = 18;
       }
+      if (data.dataVersion < 19) {
+        // v2.4.73 四日上下肢两分化（上肢A/下肢A/上肢B/下B）+ 两档配餐 + 周六练后乳清
+        // 只推进版本号，不重建周配餐（食物克数与旧口径一致，避免扰动已冻好的备餐）
+        data.dataVersion = 19;
+      }
       // v2.4.70：Agnes API 密钥轮换（用户 2026-12-27 在控制台新建），旧 key 自动升级，不用手动去设置页改
       // 只有"空"或"仍是旧 key"才替换，用户自己填过其它 key 时不动
       var LEGACY_AI_KEY = "sk-juQkM0zGw4h4WCKoIMAAdhaGdxf1trUFFQ9YemN6J60nKN83";
@@ -2215,33 +2220,17 @@ let PRODUCT_LIBRARY = {
       if (appData.trainingLibrary && appData.trainingLibrary.push && appData.trainingLibrary.pull && appData.trainingLibrary.legs) {
         try { TRAINING_LIBRARY = appData.trainingLibrary; } catch (e) {}
       }
-      // v2.4.38 修复：用户数据加载后必须再清一次废弃动作（此前只在初始化对默认库清理，
-      // 导致旧版 bulgarian_split_squat「哑铃保加利亚分腿蹲」等残留，与新版左右侧保加利亚深蹲并存造成"重复"假象）
-      (function cleanDeprecatedExercises() {
-        const REMOVE_IDS = ['shoulder_press_old', 'incline_dumbbell_press_old', 'face_pull_old', 'leg_extension_old', 'barbell_row', 'dumbbell_squat', 'bulgarian_split_squat', 'lunge_row', 'lunge_row_left', 'lunge_row_right', 'bent_row', 'wide_row', 'barbell_bench_press', 'lateral_raise', 'triceps_extension', 'glute_bridge', 'leg_raise', 'russian_twist', 'mountain_climber', 'leg_curl', 'bird_dog', 'dead_bug'];
-        Object.values(TRAINING_LIBRARY).forEach(t => {
-          t.exercises = (t.exercises || []).filter(e => !REMOVE_IDS.includes(e.id));
-        });
-        // 定向同步腿日：按默认库顺序重排（v2.4.52：相扑深蹲提前到第2位、RDL 6→4组），强制Keep同名自重版，保留用户自设重量
-        const dLegs = DEFAULT_TRAINING_LIBRARY.legs;
-        const legs = TRAINING_LIBRARY.legs;
-        if (dLegs && legs) {
-          const uMap = {};
-          (legs.exercises || []).forEach(ue => { uMap[ue.id] = ue; });
-          legs.exercises = dLegs.exercises.map(de => {
-            const ue = uMap[de.id];
-            return Object.assign({}, JSON.parse(JSON.stringify(de)), ue && ue.userWeight ? { userWeight: ue.userWeight } : {});
-          });
-        }
-      })();
-      // 器械过滤：本地库/云端库可能被旧版本AI加入绳索下压等需龙门架动作，一律清理并持久化
+      // v2.4.81：改用 syncDefaultTraining 做「以默认表为准」的全量合并。
+      // 旧逻辑只清废弃 id + 单独同步腿日；若用户库来自更老版本（缺 abs 整类、或某类动作被 AI 改乱），
+      // 那些类型会缺动作导致训练页空白。syncDefaultTraining 会补全缺失类型、按默认顺序重排、
+      // 保留用户自创动作与已记录重量（userWeight），并且内部已含废弃 id 清理。
+      try { syncDefaultTraining(); } catch (e) { console.error('训练库同步失败(已隔离)', e); }
       sanitizeTrainingEquipment(TRAINING_LIBRARY);
-      // v2.2.26：强制覆盖——确保用最新API配置（不管localStorage旧值）
-      appData.settings.apiKey = DEFAULT_DATA.settings.apiKey;
-      appData.settings.gitToken = DEFAULT_DATA.settings.gitToken;
-      appData.settings.apiUrl = DEFAULT_DATA.settings.apiUrl;
-      appData.settings.model = DEFAULT_DATA.settings.model;
-      appData.settings.gistId = DEFAULT_DATA.settings.gistId;
+      // v2.2.26：确保关键配置有值（旧版是无条件覆盖，等于把设置页保存的密钥/Token 全部抹掉——
+      // 用户改过 API key 或换了 Gist 都会在下一次刷新失效。v2.4.81 改为「只填空值，保留用户已设」）
+      ['apiKey', 'gitToken', 'apiUrl', 'model', 'gistId'].forEach(function (k) {
+        if (!appData.settings[k]) appData.settings[k] = DEFAULT_DATA.settings[k];
+      });
       // v2.4.51：清理已过期（历史遗留）的单日临时设置——防止早期误触编辑留下的残留覆盖顺延结果（如9/22残留=rest导致顺延后连续3天休）
       try {
         const todayStr = getTodayStr();
@@ -2409,6 +2398,9 @@ let PRODUCT_LIBRARY = {
         
         renderTrainingView();
         renderDietView();
+        // v2.4.81 修复：云端拉下来的体测/历史会进 appData.bodyRecords，但此前不同步刷看板 →
+        // 手机端看到的体重/体脂一直是打开页面时的旧值，典型症状就是"看板还没有变动"。
+        try { renderDashboard(); } catch (e) { console.error('同步后看板刷新失败(已隔离)', e); }
         if (!silent) addMessage("assistant", "✅ 同步完成！已加载最新云端知识库。");
         updateSyncStatus("cloud");
       } else {
@@ -2431,12 +2423,10 @@ let PRODUCT_LIBRARY = {
       if (!appData.settings.apiUrl || !appData.settings.apiKey) return null;
       try {
         const baseUrl = appData.settings.apiUrl.replace(/\/+$/, '');
-        const res = await fetch(baseUrl + '/responses', {
+        const auth = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + appData.settings.apiKey };
+        let res = await fetch(baseUrl + '/responses', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + appData.settings.apiKey
-          },
+          headers: auth,
           body: JSON.stringify({
             model: appData.settings.model || 'agnes-2.5-flash',
             input: query,
@@ -2444,7 +2434,25 @@ let PRODUCT_LIBRARY = {
             max_output_tokens: 1500
           })
         });
-        if (!res.ok) return null;
+        // v2.4.81：网关若没开放 Responses API（返回 4xx），回退到 chat/completions，
+        // 至少拿到一份有标注的整理结果，而不是整段搜索静默失败。
+        if (!res.ok) {
+          const res2 = await fetch(baseUrl + '/chat/completions', {
+            method: 'POST',
+            headers: auth,
+            body: JSON.stringify({
+              model: appData.settings.model || 'agnes-2.5-flash',
+              messages: [{ role: 'user', content: '请回答（无法核实的部分请注明"未核实"）：' + query }],
+              max_tokens: 1200,
+              stream: false
+            })
+          });
+          if (!res2.ok) return null;
+          const d2 = await res2.json();
+          const t2 = d2 && d2.choices && d2.choices[0] && d2.choices[0].message && d2.choices[0].message.content;
+          if (!t2 || !String(t2).trim()) return null;
+          return [{ title: 'AI 知识整理（未实时联网）：' + query, content: String(t2).trim() }];
+        }
         const data = await res.json();
         let text = '';
         if (data.output) {
@@ -2634,10 +2642,21 @@ let PRODUCT_LIBRARY = {
         if (record.weight !== undefined) appData.profile.weight = record.weight;
         if (record.bodyFat !== undefined) appData.profile.bodyFat = record.bodyFat;
         // 基础代谢：优先实测值（Keep），其次公式估算
+        // v2.4.81 修复：旧逻辑「本次没带 bmr 且只有体重」时用 Meeh 公式覆盖，会把实测 1359 冲成 1560
+        // （+201 大卡），直接导致配餐碳水从 142g 跳到 202g、热量 1462→1703，整周餐全废。
+        // 现在：① 带 bmr 就用它；② 不带 bmr 时，只要历史上任何一次实测过 bmr 就保留实测值；
+        // ③ 只有从来没有任何实测 bmr 时才退公式估算。
         if (record.bmr) {
           appData.profile.bmr = Math.round(record.bmr);
         } else if (record.weight !== undefined) {
-          appData.profile.bmr = Math.round(88.362 + (13.397 * record.weight) + (4.799 * (appData.profile.height || 175)) - (5.677 * (appData.profile.age || 25)));
+          // 只有「从来没测过 BMR」才允许公式估算：历史记录里没有任何 bmr 字段、
+          // 且当前 profile.bmr 仍是出厂默认 1447（容差±3）时才估。实测值一律不覆盖。
+          const hasMeasured = (appData.bodyRecords || []).some(function (r) { return r && r.bmr; })
+            || !!(appData.profile.latestBodyComp && appData.profile.latestBodyComp.bmr);
+          const isFactoryDefault = !appData.profile.bmr || Math.abs(Number(appData.profile.bmr) - 1447) < 3;
+          if (!hasMeasured && isFactoryDefault) {
+            appData.profile.bmr = Math.round(88.362 + (13.397 * record.weight) + (4.799 * (appData.profile.height || 175)) - (5.677 * (appData.profile.age || 25)));
+          }
         }
         // 保存最近一次身体成分（供 AI 上下文与看板），缺失字段沿用上次
         const prev = appData.profile.latestBodyComp || {};
@@ -2926,7 +2945,8 @@ let PRODUCT_LIBRARY = {
       // 力量训练消耗 = Keep 预览（按日类型；预览值通常高于实际完成，预算偏高=摄入更高=实际缺口更温和，符合保肌）
       // v2.4.39b 修复：'rest' 必须走休息日分支，不能落入训练日（此前 rest 被映射成 push，休息日被算成训练日）
       // v2.4.74：'abs'（周六下肢B+核心）与真正休息日同口径——吃休息日餐；训练日一律用 AVG_TRAIN_BURN
-      const isRest = (dayType === 'rest' || dayType === 'abs');
+      const isAbs = (dayType === 'abs');
+      const isRest = (dayType === 'rest' || isAbs);
       const dayKey = isRest ? 'rest' : 'train';
       const trainBurn = isRest ? 0 : AVG_TRAIN_BURN;
       // v2.4.53：停止跳绳（关节痛主因）——有氧消耗归零，训练日缺口完全靠 Keep 力量消耗 + 饮食控制
@@ -2936,10 +2956,15 @@ let PRODUCT_LIBRARY = {
       const restDeficit = appData.profile.restDeficit || 400;
       const absDeficit = appData.profile.absDeficit || 400;
       let totalTrainBurn, deficit, cal;
-      if (isRest) { totalTrainBurn = restBurn; deficit = restDeficit; }
+      // v2.4.81 修复：absDeficit 此前定义了却从不参与计算（死参数，改了不生效）。
+      // 现在 abs 日真正读 absDeficit；当前用户三档都是 400，所以数值与配餐不变。
+      if (isAbs) { totalTrainBurn = restBurn; deficit = absDeficit; }
+      else if (isRest) { totalTrainBurn = restBurn; deficit = restDeficit; }
       else { totalTrainBurn = restBurn + trainBurn; deficit = trainDeficit; }
       cal = totalTrainBurn - deficit;
-      const restCal = restBurn - restDeficit;
+      // v2.4.81：abs 日配餐仍等于休息日餐（用户已确认周六吃休息日餐），但缺口口子读 absDeficit，
+      // 参数才真正生效；三档同为 400 时数值与原来完全一致（84g 碳水 / 1231 kcal）。
+      const restCal = restBurn - (isAbs ? absDeficit : restDeficit);
       // 蛋白 2.0g/kg，脂肪 0.8g/kg（固定）
       const proteinK = appData.profile.proteinCoefficient || 2.0, fatK = 0.8;
       const protein = Math.round(w * proteinK);
@@ -2961,7 +2986,8 @@ let PRODUCT_LIBRARY = {
     // 训练日消耗 = 基准 + 推/拉/腿 Keep 预览平均消耗（169/189/335 → 231），缺口 500，碳水 = 剩余热量
     function computeDayMacros(dayType) {
       if (dayType === 'rest' || dayType === 'abs') {
-        const base = getTanshiMacrosV2('rest');
+        // v2.4.81：必须把 abs 传进去，否则 absDeficit 永远读不到（此前恒传 'rest'，该参数是死的）
+        const base = getTanshiMacrosV2(dayType === 'abs' ? 'abs' : 'rest');
         return { carbs: base.restCarbs, protein: base.protein, fat: base.fat, calories: base.restCal, carbsK: base.restCarbs / base.weight, proteinK: base.proteinK, fatK: base.fatK };
       }
       const w = appData.profile.weight || 65;
@@ -3211,15 +3237,18 @@ let PRODUCT_LIBRARY = {
     // 周复盘：体重反馈 → 调整下周碳水（新体重重算）
     function reviewWeekly() {
       const plan = appData.weeklyPlan;
-      const weekStart = plan ? plan.weekStart : getMonday();
+      // v2.4.81 修复：周复盘起点必须是「本周一」，不能取 weeklyPlan.weekStart。
+      // 周计划是模板、生成一次长期复用（days 用星期名），weekStart 会停在生成那一周；
+      // 用它当过滤下界 → 一个月后 delta 变成累计下降 → 误判「下降过快」→ 白加 15g 碳水。
+      const weekStart = getMonday();
       // v2.4.72 修复：周起点体重优先取「本周最早的体测记录」。
       // 原来直接读 plan.weekStartWeight，只要中途因新体重重算过配餐，起点就被重置成"今天"，
       // delta≈0 → 被判定"下降不明显"→ 再砍15g碳水，形成越砍越慢的螺旋。
       const wkRecs = (appData.bodyRecords || []).filter(r => r.date >= weekStart && r.weight !== undefined).slice().sort((a, b) => a.date < b.date ? -1 : 1);
       let startWeight;
       if (wkRecs.length >= 2) startWeight = wkRecs[0].weight;
-      else if (plan && plan.weekStartWeight) startWeight = plan.weekStartWeight;
       else if (wkRecs.length === 1) startWeight = wkRecs[0].weight;
+      else if (plan && plan.weekStartWeight && plan.weekStart === weekStart) startWeight = plan.weekStartWeight;
       else startWeight = appData.profile.weight;
       const currentWeight = appData.profile.weight;
       const delta = Math.round((currentWeight - startWeight) * 100) / 100;
@@ -3491,6 +3520,9 @@ let PRODUCT_LIBRARY = {
       const typeName = { push: "推日", pull: "拉日", legs: "腿日", cardio: "有氧", full_body: "全身训练" }[type] || type || "训练";
       const dur = parseFloat(duration) || 45;
       const kcal = parseFloat(calories) || 300;
+      // v2.4.81：防重复——同一天同类型已经打过卡就不再叠加（重复发同一张截图会把消耗记两遍）
+      const dup = (appData.trainingRecords || []).some(r => r.date === today && r.type === (type || "full_body"));
+      if (dup) return { success: false, message: "今天已记录过" + typeName + "的训练，未重复计入。如果这次是另一种训练，告诉我具体类型（推/拉/腿）再记。" };
       appData.trainingRecords.push({ date: today, type: type || "full_body", name: name || typeName, duration: dur, actualCalories: kcal, fatigue: 8, source: "keep" });
       appData.trainingBurnToday[today] = (appData.trainingBurnToday[today] || 0) + kcal;
       saveData();
@@ -4408,8 +4440,11 @@ let PRODUCT_LIBRARY = {
         const today = getTodayStr();
         const daily = calculateDailyIntake(today);
         const target = getTodayTargetCalories();
-        
-        let systemPrompt = `你是专业的健身教练和营养师，擅长减脂（保肌减脂）、力量训练、周循环配餐。用户当前阶段大目标：薄肌身材（保肌减脂、线条优先，不是极端掉秤）。回答简洁专业，贴合用户实际情况。
+        // v2.4.81：图片识别 / 自检类调用走「轻量上下文」——只给极简 system、不带聊天历史。
+        // 旧版把 3000 多字的配餐训练规则 + 最近16条聊天全塞给"只回复一个数字"的识别请求，
+        // 噪声诱导模型改写/复述/输出非 JSON，是截图识别读错数字的主要成因之一。
+        const light = (opts.light !== undefined) ? !!opts.light : !!imageBase64;
+        let systemPrompt = light ? '你是信息提取助手。严格只按用户要求的格式输出（只要数字就只给数字，只要JSON就只给JSON），不解释、不寒暄、不加前后缀；识别不到的字段按要求填 null。' : `你是专业的健身教练和营养师，擅长减脂（保肌减脂）、力量训练、周循环配餐。用户当前阶段大目标：薄肌身材（保肌减脂、线条优先，不是极端掉秤）。回答简洁专业，贴合用户实际情况。
 
 用户个人参数：
 - 体重：${appData.profile.weight}kg
@@ -4426,7 +4461,7 @@ let PRODUCT_LIBRARY = {
 【配餐模式 v2：周节点循环】
 1. 以周为节点：周初生成一周配餐计划（周一生成，存于 weeklyPlan），每天按计划吃，周末做周复盘（reviewWeekly：对比周初体重与当前体重，决定下周碳水调整）
 2. 一周结构（实际排期，勿写错）：${getWeekTemplateDesc()}；周一上肢A→周三下肢A（股四主导）→周五上肢B（上斜与手臂）→周六下肢B（后侧链+核心），每大肌群每周2练（注意：用户顺延训练后，以当前周模板为准）
-3. 训练日碳水=按训练日热量目标反推（总消耗−400缺口−蛋白−脂肪后÷4），不是简单倍率×体重；休息日碳水同理按休息日热量反推（约87g）；蛋白2.0g/kg、脂肪0.8g/kg全天固定。用户说「碳水改成X倍」→ 调 profile.carbOverrideK 并重新配餐（该值仅展示用）
+3. 训练日碳水=按训练日热量目标反推（总消耗−400缺口−蛋白−脂肪后÷4），不是简单倍率×体重；休息日碳水同理按休息日热量反推（约84g）；蛋白2.0g/kg、脂肪0.8g/kg全天固定。用户说「碳水改成X倍」→ 调 profile.carbOverrideK 并重新配餐（该值仅展示用）
 3b. 当用户说「调整/调低/按建议来/改缺口/热量改」等（尤其上下文涉及缺口偏大、训练欲望低、掉秤快、犯困），必须调用 update_profile_setting 真正执行修改（缺口建议200-300），不得只回复方向让用户再选
 3c. 当用户问「缺口多少/几倍碳水/碳水倍率/热量目标/配餐参数/摄入多少」等数据查询，调用 query_plan_summary 直接给出计算好的数字；不要用 generate_week_plan_v2（那是生成/重算周餐用的）
 4. 当前固定三餐体系（v2.1+，用户定制；配餐营养=熟后口径，采购清单和商品库=生重口径）：
@@ -4453,7 +4488,7 @@ let PRODUCT_LIBRARY = {
 11. 食材价格与营养以用户上传的商品库（PRODUCT_LIBRARY）为准；商品库没有的食材才用内置食材库（DEFAULT_INGREDIENT_LIBRARY）
 
 【训练 v2：Keep 动作库实名编排】
-- 训练分四日（v2.4.77）：上肢A（水平推拉：哑铃平板卧推/俯身左右单侧划船/坐姿推举/凳上飞鸟/坐姿侧平举/坐姿弯举/卷腹/死虫·共28组53分钟）、下肢A（股四主导：保加利亚/杠铃深蹲/相扑深蹲/单腿臀桥/提踵·21组50分钟）、上肢B（上斜哑铃卧推/哑铃俯身划船/仰卧平地上拉/支撑反向飞鸟/侧平举/颈后臂屈伸/锤式弯举·21组56分钟）、下肢B（后侧链+核心：RDL/单腿RDL/哑铃臀冲/卷腹/平板/侧桥·17组33分钟）。四天缺口 435/438/437/438，休息日 436，配餐不动
+- 训练分四日（v2.4.81 实况，勿写旧版）：上肢A（水平推拉：哑铃平板卧推/俯身左右单侧划船/坐姿推举/平板凳飞鸟/坐姿侧平举交替/站姿交替弯举/卷腹/死虫·共28组54分钟·净246kcal）、下肢A（股四主导：保加利亚/杠铃深蹲/相扑深蹲/单腿臀桥/提踵·21组50分钟·净245）、上肢B（上斜哑铃卧推30°/哑铃俯身划船/仰卧平地上拉/支撑反向飞鸟/坐姿侧平举交替/颈后臂屈伸/站姿双手锤式弯举·21组57分钟·净248）、下肢B（后侧链+核心：RDL半程/单腿RDL/哑铃臀冲/卷腹/平板/侧支撑·17组33分钟·净126）。逐日缺口 439/436/438/436/441/438/436，日均 438（脂肪约0.4kg/周）
 - 器械仅：跳绳+哑铃（可组杠铃）+哑铃凳+瑜伽垫；无龙门架/单杠/双杠/腿举机/坐姿划船机
 - 严禁使用需要未持有器械的动作：绳索下压、直臂下压、高位下拉、引体向上、坐姿划船、器械夹胸、腿举、面拉等一律不许出现在训练库/训练计划中
 - 训练计划要体现全部器材：杠铃（杠铃平板卧推/杠铃深蹲）+哑铃+哑铃凳（俯卧哑铃反向飞鸟/保加利亚深蹲/坐姿哑铃推举）+跳绳（空腹有氧）
@@ -4479,7 +4514,8 @@ let PRODUCT_LIBRARY = {
         }
 
         // 对话记忆：带上最近历史（最近16条），AI 能记住之前的对话；chatHistory 已持久化到本地
-        const history = (appData.chatHistory || []).slice(-16);
+        // v2.4.81：识别类调用（light）不拼历史，避免把上一轮的"已记录"之类回复喂回识别请求
+        const history = light ? [] : (appData.chatHistory || []).slice(-16);
         const messages = [
           { role: "system", content: systemPrompt },
           ...history.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
@@ -4508,7 +4544,7 @@ let PRODUCT_LIBRARY = {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
             try {
-              res = await fetch(appData.settings.apiUrl + "/chat/completions", {
+              res = await fetch(String(appData.settings.apiUrl).replace(/\/+$/, "") + "/chat/completions", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "Authorization": "Bearer " + appData.settings.apiKey },
                 body: JSON.stringify(payload),
@@ -4713,7 +4749,8 @@ let PRODUCT_LIBRARY = {
       const typeNames2 = { push: "推日", pull: "拉日", legs: "腿日", rest: "休息日", abs: "腹肌日" };
       if (wPlan && wPlan.days && wPlan.days[dayName]) {
         document.getElementById('dash-week-plan-status').textContent = "已生成";
-        document.getElementById('dash-week-daytype').textContent = typeNames2[wPlan.days[dayName].dayType] || dayName;
+        // v2.4.81：今日类型走 getTodayType()，与缺口/训练页同口径（单日覆盖也算）
+        document.getElementById('dash-week-daytype').textContent = typeNames2[getTodayType()] || dayName;
         const tgt = getTodayPlanMacros();
         document.getElementById('dash-week-note').textContent = "今日目标 " + tgt.calories + "kcal · 碳" + tgt.carbs + "g 蛋" + tgt.protein + "g 脂" + tgt.fat + "g（按配餐实算）· 周末说「复盘」调下周";
       } else {
@@ -4838,7 +4875,9 @@ let PRODUCT_LIBRARY = {
     function renderTrainingView() {
       const dayIndex = new Date().getDay();
       // v2.4.47：今日类型统一走偏移模板（顺延训练联动）
-      const todayType = getPlannedTypeForDOW(dayIndex || 7);
+      // v2.4.81 修复：必须用 getTodayType()（= getPlannedTypeForDate，含 trainingDayOverrides），
+      // 旧写法只走模板 → 日历里把今天改成休息，训练页照旧显示训练动作，看板缺口却按休息日算，自相矛盾。
+      const todayType = getTodayType();
       
       let html = '';
       if (todayType && todayType !== 'rest') {
@@ -4872,7 +4911,7 @@ let PRODUCT_LIBRARY = {
             </div>
             <div class="space-y-3">
         `;
-        if (dayIndex === 6) {
+        if (todayType === 'abs') {
           html += `
           <div class="bg-green-50 rounded-xl p-3 text-sm text-green-800 leading-relaxed">
             🔸 <b>周六是「短而紧」的一天（v2.4.77 从 24 组压到 17 组 / 33 分钟）</b>：后侧链（RDL 4+单腿硬拉 2+2+哑铃臀冲 3）11 组 + 核心（卷腹 2+平板 2+侧支撑 2）6 组。<br>
@@ -4998,9 +5037,8 @@ let PRODUCT_LIBRARY = {
     }
     
     function completeTraining() {
-      const dayIndex = new Date().getDay();
-      // v2.4.47：今日类型统一走偏移模板
-      const type = getPlannedTypeForDOW(dayIndex || 7);
+      // v2.4.81：与训练页同口径，走 getTodayType()（含单日覆盖），否则今天被改成休息仍能打出训练卡
+      const type = getTodayType();
       if (!type || type === 'rest') { alert("今天是休息日哦"); return; }
       const result = quickRecordTraining(type);
       alert(result.message);
@@ -5024,7 +5062,9 @@ let PRODUCT_LIBRARY = {
 
     // v2.4.47：训练日历顺延/恢复（全局偏移，配餐/热量/日历同步联动，不改历史记录与库存）
     function shiftTrainingPlan(delta) {
-      if (delta !== 0 && typeof delta !== 'number') return;
+      if (typeof delta !== 'number') return;
+      // v2.4.81 修复：delta===0 是「恢复默认模板」按钮，旧代码只做 (shift+0)%7=shift，点恢复等于没点。
+      const isReset = (delta === 0);
       // v2.4.51：顺延/恢复是整体调整——清除单日临时设置，防止历史残留覆盖顺延结果（如某天残留=rest导致连续3天休）
       const overKeys = Object.keys(appData.trainingDayOverrides || {});
       if (overKeys.length) {
@@ -5037,7 +5077,7 @@ let PRODUCT_LIBRARY = {
         const trainedToday = (appData.trainingRecords || []).some(r => r.date === today);
         if (trainedToday && !confirm('今天已记录训练打卡，顺延会把今天改为休息，确定继续吗？')) return;
       }
-      appData.trainingShift = ((appData.trainingShift || 0) + delta) % 7;
+      appData.trainingShift = isReset ? 0 : ((appData.trainingShift || 0) + delta) % 7;
       if (appData.trainingShift < 0) appData.trainingShift += 7;
       // 重新生成本周配餐（dayType 随偏移变化，配餐卡/看板/缺口一致）
       // 关键：按「本周起始体重」口径重算，避免当前体重变化导致已做好的餐盒克数漂移
@@ -5078,7 +5118,9 @@ let PRODUCT_LIBRARY = {
       const overrides = appData.trainingDayOverrides || {};
       let html = '';
       for (let i = 1; i < startDow; i++) html += '<div></div>';
-      const todayStr = now.toISOString().slice(0, 10);
+      // v2.4.81 修复：旧代码用 now.toISOString().slice(0,10)（UTC 日期），
+      // 中国 UTC+8 在凌晨 0:00-8:00 会被算成「昨天」→ 今天不高亮、而且今天被当成过去不能编辑。
+      const todayStr = getTodayStr();
       for (let d = 1; d <= daysInMonth; d++) {
         const dateStr = year + '-' + String(month + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
         const dow = ((startDow - 1 + d - 1) % 7) + 1;
@@ -5107,7 +5149,8 @@ let PRODUCT_LIBRARY = {
     function toggleDayType(dateStr) {
       if (!calendarEditMode) { alert('请先点击右上角「编辑」按钮，再调整日期'); return; }
       const now = new Date();
-      const todayStr = now.toISOString().slice(0, 10);
+      // v2.4.81 修复：同 renderCalendar，必须用本地日期，否则凌晨改不了"今天"
+      const todayStr = getTodayStr();
       if (dateStr < todayStr) { alert('过去的日子不能调整'); return; }
       appData.trainingDayOverrides = appData.trainingDayOverrides || {};
       const d = new Date(dateStr);
@@ -5288,7 +5331,7 @@ let PRODUCT_LIBRARY = {
         <div class="mb-4 bg-gradient-to-br from-blue-500 to-indigo-600 text-white rounded-2xl p-5">
           <div class="flex items-center justify-between mb-1">
             <div class="text-sm opacity-90">本周配餐计划</div>
-            <div class="text-xs opacity-80">${plan.weekStart} 起 · 起始体重 ${plan.weekStartWeight}kg</div>
+            <div class="text-xs opacity-80">${plan.weekStart} 起 · 基准体重 ${plan.weekStartWeight}kg</div>
           </div>
           <div class="text-xl font-bold">周目标：碳水${plan.targets.carbs}g / 蛋白${plan.targets.protein}g / 脂肪${plan.targets.fat}g / ${plan.targets.calories}kcal</div>
           <div class="text-xs opacity-90 mt-1">一周食材参考成本约 ${weekCost.toFixed(1)} 元（按商品库现价）</div>
@@ -6362,6 +6405,11 @@ let PRODUCT_LIBRARY = {
       reader.onload = function(e) {
         try {
           const data = JSON.parse(e.target.result);
+          // v2.4.81：导入前校验数据结构，防止导入别的 JSON（或半截文件）把 appData 变成残废对象
+          if (!data || typeof data !== 'object' || !data.profile || typeof data.profile !== 'object') {
+            alert("导入失败：这份文件不是本程序的备份（缺少 profile 字段）。");
+            return;
+          }
           appData = migrateData(data);
           saveData();
           alert("数据导入成功");
@@ -6483,6 +6531,18 @@ let PRODUCT_LIBRARY = {
       // v2：首次打开自动生成周配餐计划（按当前体重+运动档位）
       if (!appData.weeklyPlan || !appData.weeklyPlan.days) {
         try { generateWeeklyPlanV2(); } catch (e) { console.error("自动生成周计划失败", e); }
+      } else {
+        // v2.4.81：周计划是「星期名模板」，跨周后 weekStart 会停留在生成那一周，
+        // 界面会显示「一个月前的某天起」。跨周时只滚动日期标注与基准体重，
+        // 绝不动任何食物克数（用户备好的餐盒子不受影响）。
+        try {
+          const monday = getMonday();
+          if (appData.weeklyPlan.weekStart !== monday) {
+            appData.weeklyPlan.weekStart = monday;
+            appData.weeklyPlan.weekStartWeight = appData.profile.weight;
+            saveData();
+          }
+        } catch (e) { console.error('周计划滚动标注失败(已隔离)', e); }
       }
       // v2.4.48：视图级防御——任何单个视图渲染失败（如外部图表库CDN加载失败）都不影响其他视图
       // 此前 Chart.js CDN 失败会从首页抛错直接中断 init，导致配餐页/日历完全不渲染
