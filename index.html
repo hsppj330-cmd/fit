@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.73";
+    const VERSION = "2.4.74";
     const DATA_VERSION = 19;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -436,7 +436,7 @@
   push: {
     name: "上肢A · 水平推拉",
     muscles: "胸大肌、背阔肌、肩中束、二头",
-    calories: 169,
+    calories: 231,
     exercises: [
       {
         id: "bench_press",
@@ -562,7 +562,7 @@
   pull: {
     name: "上肢B · 上斜与手臂",
     muscles: "上胸、背阔、三角肌后束、三头、二头",
-    calories: 189,
+    calories: 231,
     exercises: [
       {
         id: "incline_dumbbell_press",
@@ -688,7 +688,7 @@
   legs: {
     name: "下肢A · 股四头主导",
     muscles: "股四头、臀大肌、小腿",
-    calories: 335,
+    calories: 231,
     exercises: [
       {
         id: "bulgarian_left",
@@ -814,7 +814,7 @@
   abs: {
     name: "下肢B · 后侧链+核心",
     muscles: "腘绳肌、臀大肌、核心",
-    calories: 134,
+    calories: 231,
     exercises: [
       {
         id: "romanian_deadlift",
@@ -2507,6 +2507,9 @@ let PRODUCT_LIBRARY = {
     }
     // v2.4.39：消耗口径统一改为 Keep 预览实测——力量消耗按日（推169/拉189/腿335/腹肌134）
     const KEEP_BURN = { push: 169, pull: 189, legs: 335, abs: 134 };
+    // v2.4.74：配餐口径统一——训练日按 Keep 三日预览平均值（169/189/335 → 231 大卡）计算，
+    // 于是三个训练日吃同一套餐（碳水142g），腹肌日/休息日吃休息日餐（碳水84g），备餐只有两种。
+    const AVG_TRAIN_BURN = Math.round((KEEP_BURN.push + KEEP_BURN.pull + KEEP_BURN.legs) / 3);
     // v2.4.47：训练日历统一口径——TRAIN_TEMPLATE_DOW（dow 1..7）+ 全局偏移 trainingShift（顺延训练用）
     // 顺延1天：今天=昨天的类型（如周三拉→周三休、周四拉），整体后移，训练-休息不连续
     const TRAIN_TEMPLATE_DOW = { 1: 'push', 2: 'rest', 3: 'legs', 4: 'rest', 5: 'pull', 6: 'abs', 7: 'rest' };
@@ -2547,9 +2550,8 @@ let PRODUCT_LIBRARY = {
       const af = appData.profile.activityFactor || 1.2;
       const dayType = getTodayType();
       const restBurn = Math.round(bmr * af);
-      if (dayType === 'rest') return restBurn;
-      const trainBurn = KEEP_BURN[dayType] || 169;
-      if (dayType === 'abs') return restBurn + trainBurn;
+      if (dayType === 'rest' || dayType === 'abs') return restBurn;
+      const trainBurn = AVG_TRAIN_BURN;
       // v2.4.53：停止跳绳（关节痛主因）——训练日总消耗 = 基准 + Keep预览力量消耗，缺口完全靠力量+饮食控制
       return restBurn + trainBurn;
     }
@@ -2916,9 +2918,10 @@ let PRODUCT_LIBRARY = {
       const restBurn = Math.round(bmr * af);
       // 力量训练消耗 = Keep 预览（按日类型；预览值通常高于实际完成，预算偏高=摄入更高=实际缺口更温和，符合保肌）
       // v2.4.39b 修复：'rest' 必须走休息日分支，不能落入训练日（此前 rest 被映射成 push，休息日被算成训练日）
-      const isRest = dayType === 'rest';
-      const dayKey = isRest ? 'rest' : (['push', 'pull', 'legs', 'abs'].includes(dayType) ? dayType : 'push');
-      const trainBurn = KEEP_BURN[dayKey] || 169;
+      // v2.4.74：'abs'（周六下肢B+核心）与真正休息日同口径——吃休息日餐；训练日一律用 AVG_TRAIN_BURN
+      const isRest = (dayType === 'rest' || dayType === 'abs');
+      const dayKey = isRest ? 'rest' : 'train';
+      const trainBurn = isRest ? 0 : AVG_TRAIN_BURN;
       // v2.4.53：停止跳绳（关节痛主因）——有氧消耗归零，训练日缺口完全靠 Keep 力量消耗 + 饮食控制
       const aerobicBurn = 0;
       // 缺口：训练日500 / 休息日400 / 腹肌日266（休息日碳水不低于100g，更科学）
@@ -2927,7 +2930,6 @@ let PRODUCT_LIBRARY = {
       const absDeficit = appData.profile.absDeficit || 400;
       let totalTrainBurn, deficit, cal;
       if (isRest) { totalTrainBurn = restBurn; deficit = restDeficit; }
-      else if (dayKey === 'abs') { totalTrainBurn = restBurn + trainBurn; deficit = absDeficit; }
       else { totalTrainBurn = restBurn + trainBurn; deficit = trainDeficit; }
       cal = totalTrainBurn - deficit;
       const restCal = restBurn - restDeficit;
@@ -4865,7 +4867,8 @@ let PRODUCT_LIBRARY = {
           html += `
           <div class="bg-green-50 rounded-xl p-3 text-sm text-green-800 leading-relaxed">
             🔸 <b>核心已并入今天（下肢B）</b>：平板 / 死虫式 / 鸟狗式三件套都在今日动作里，无需再加腹肌碎片。<br>
-            腰肌劳损友好原则：全程「抗伸展 + 抗旋转」，不做负重转体（俄罗斯转体）、不做仰卧举腿到腰离地。
+            腰肌劳损友好原则：全程「抗伸展 + 抗旋转」，不做负重转体、不做仰卧举腿到腰离地。<br>
+            🍚 <b>饮食口径</b>：今天按<b>休息日餐</b>吃（碳水 84g / 1231 大卡，蛋白脂肪不变），练后 30g 蛋白粉照常补。
           </div>`;
         }
         // v2.4.29：练前热身
@@ -5330,7 +5333,7 @@ let PRODUCT_LIBRARY = {
             ${(() => {
               // v2.4.53：缺口提醒用纯 Keep 力量口径（停跳绳），训练日 = 基准 + Keep预览
               const burnInfo = getTanshiMacrosV2(t);
-              const budget = t === 'rest' ? burnInfo.restBurn : (t === 'abs' ? burnInfo.restBurn + 134 : burnInfo.restBurn + (KEEP_BURN[t] || 169));
+              const budget = (t === 'rest' || t === 'abs') ? burnInfo.restBurn : burnInfo.restBurn + AVG_TRAIN_BURN;
               const deficitKcal = budget - m.calories;
               if (deficitKcal <= 520) return '';
               const extra = deficitKcal - 500;
