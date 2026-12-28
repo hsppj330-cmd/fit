@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.74";
+    const VERSION = "2.4.75";
     const DATA_VERSION = 19;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -3091,8 +3091,9 @@ let PRODUCT_LIBRARY = {
       // v2.4.16：晚餐蔬菜动态读取（支持替换西兰花→其他）
       const dinnerVegName = (appData.ingredientSwaps && appData.ingredientSwaps["西兰花"]) || "西兰花";
       const dinnerSide = buildMeal([[dinnerVegName, 250]], lib);
-      // v2.4.45：练后餐仅推/拉/腿训练日配；腹肌日吃低碳餐、与休息日完全一致（无练后餐，避免午晚被挤瘦与组装表不一致）
-      const postWorkout = (dayType === 'push' || dayType === 'pull' || dayType === 'legs')
+      // v2.4.45：练后餐仅训练日配；v2.4.75：周六（abs，下肢B+核心）已是真实训练日，同样配练后乳清30g
+      // 注意：总热量与蛋白目标不变（118g/日），只是把一勺粉替换掉正餐里的部分鸡胸，午晚克数会自动回落
+      const postWorkout = (dayType === 'push' || dayType === 'pull' || dayType === 'legs' || dayType === 'abs')
         ? buildMeal([["乳清蛋白粉", 30]], lib)  // 一勺30g（用户实测）
         : null;
       // v2.2.37：午餐蔬菜动态克数——换蔬菜后按新蔬菜热量调整克数，保持蔬菜总热量≈37kcal
