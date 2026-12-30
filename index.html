@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.88";
+    const VERSION = "2.4.89";
     const DATA_VERSION = 20;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2598,9 +2598,62 @@ let PRODUCT_LIBRARY = {
       return Math.round(appData.profile.weight * appData.profile.proteinCoefficient);
     }
 
-    // 今日类型（按周循环）与基准消耗 TDEE：训练日/休息日统一 BMR×activityFactor(1.2)，训练消耗另加 KEEP_BURN
-    // v2.4.47：统一走 getPlannedTypeForDate（override→偏移模板），顺延/单日切换全局联动
+    // v2.4.89：滚动训练序列（练一次推进一次）。三大课同为高碳餐档，下B为短课+粉档。
+    const WORKOUT_SEQUENCE = ['push', 'legs', 'pull', 'abs']; // 上A→下A→上B→下B
+    function getLastCompletedWorkoutType() {
+      const today = getTodayStr();
+      const recs = (appData.trainingRecords || [])
+        .filter(r => r && WORKOUT_SEQUENCE.includes(r.type) && (!r.date || r.date <= today))
+        .slice()
+        .sort((a, b) => a.date < b.date ? -1 : (a.date > b.date ? 1 : 0)); // 同日保持录入顺序（稳定排序）
+      const last = recs[recs.length - 1];
+      return last ? last.type : null;
+    }
+    function getNextSequenceType() {
+      const last = getLastCompletedWorkoutType();
+      if (!last) return 'push';
+      const i = WORKOUT_SEQUENCE.indexOf(last);
+      if (i < 0) return 'push';
+      return WORKOUT_SEQUENCE[(i + 1) % WORKOUT_SEQUENCE.length];
+    }
+    function getTodayLoggedType() {
+      const today = getTodayStr();
+      const recs = (appData.trainingRecords || []).filter(r => r && r.date === today && WORKOUT_SEQUENCE.includes(r.type));
+      return recs.length ? recs[recs.length - 1].type : null;
+    }
+    function getTodayOverride() {
+      const today = getTodayStr();
+      const ov = appData.trainingDayOverrides || {};
+      return Object.prototype.hasOwnProperty.call(ov, today) ? ov[today] : null;
+    }
+    // 手动设定今天练哪节/休息（只写当天 override，不重算整周冻餐、不改克数）
+    function setTodayPlanType(type) {
+      const today = getTodayStr();
+      appData.trainingDayOverrides = appData.trainingDayOverrides || {};
+      if (type === 'default' || !type) {
+        delete appData.trainingDayOverrides[today];
+      } else if (['push', 'pull', 'legs', 'abs', 'rest'].includes(type)) {
+        appData.trainingDayOverrides[today] = type;
+      } else {
+        return;
+      }
+      saveData();
+      try { renderTrainingView(); } catch (e) { console.error('训练页刷新失败', e); }
+      try { renderDashboard(); } catch (e) { console.error('看板刷新失败', e); }
+      try { renderDietView(); } catch (e) { console.error('饮食页刷新失败', e); }
+      const cur = getTodayType();
+      const tierMsg = cur === 'rest'
+        ? '今天按休息日低碳餐（约1195kcal）与休息日消耗计算。'
+        : cur === 'abs'
+          ? '今天按下B短课档：低碳餐 + 练后30g乳清（约1314kcal）。'
+          : '今天按大课高碳训练餐（约1438kcal）计算；上A/下A/上B 互换克数完全相同。';
+      alert('已把今天安排为：' + trainingTypeLabel(cur) + '。\n' + tierMsg + '\n已冻的周餐克数没有改动；取餐时按高碳/低碳档位拿对应餐盒即可。');
+    }
+    // 今日类型与基准消耗 TDEE。v2.4.89 优先级：今日实际打卡 > 单日手动安排(override) > 星期模板。
+    // 打卡后消耗/缺口/今日目标按实际训练类型走；未打卡时保留星期节奏与手动改期。
     function getTodayType() {
+      const logged = getTodayLoggedType();
+      if (logged) return logged;
       return getPlannedTypeForDate(new Date());
     }
     // v2.4.39：消耗口径统一改为 Keep 预览实测——力量消耗按日（推169/拉189/腿335/腹肌134）
@@ -2733,6 +2786,35 @@ let PRODUCT_LIBRARY = {
       });
       return '<div class="mb-4">' + banner + warn
         + '<div class="grid grid-cols-7 gap-1 text-center">' + chips + '</div></div>';
+    }
+    // v2.4.89：今日练/休/部位一键设定（餐档与缺口联动；不改冻餐克数）。已打卡则不显示，避免与事实冲突。
+    function todayPlanSwitcherHtml() {
+      if (getTodayLoggedType()) return '';
+      const cur = getTodayType();
+      const seq = getNextSequenceType();
+      const items = [['push', '上A'], ['legs', '下A'], ['pull', '上B'], ['abs', '下B'], ['rest', '休息']];
+      const btns = items.map(([v, l]) => {
+        const on = cur === v;
+        const base = 'py-2 rounded-lg text-xs font-medium transition-colors ';
+        const cls = on
+          ? (v === 'rest' ? 'bg-gray-700 text-white' : (v === 'abs' ? 'bg-purple-500 text-white' : 'bg-blue-500 text-white'))
+          : 'bg-gray-100 text-gray-700 hover:bg-gray-200';
+        const dot = (!on && seq === v && v !== 'rest') ? ' ring-1 ring-blue-300' : '';
+        return '<button class="' + base + cls + dot + '" onclick="setTodayPlanType(\'' + v + '\')">' + l + (seq === v && v !== 'rest' ? ' ·' : '') + '</button>';
+      }).join('');
+      const overridden = !!getTodayOverride();
+      const seqHint = (cur !== seq && cur !== 'rest')
+        ? '按打卡进度下一练建议 <b>' + trainingTypeLabel(seq) + '</b>（蓝圈）；它与当前课表部位同属高碳餐，互换不改克数。'
+        : (cur === 'rest'
+            ? '今天默认休息；若临时补练，点对应课档，餐与缺口会按训练日重算。'
+            : '按打卡进度，今天可练 <b>' + trainingTypeLabel(seq) + '</b>（蓝圈为序列下一节）。');
+      return '<div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100 mb-4">'
+        + '<div class="text-sm font-semibold text-gray-800 mb-1.5">今天实际怎么安排？</div>'
+        + '<div class="grid grid-cols-5 gap-1.5">' + btns + '</div>'
+        + '<div class="text-[11px] text-gray-500 leading-relaxed mt-2">' + seqHint
+        + ' 有事没练就点「休息」，下次练时序列不跳、不补双倍。</div>'
+        + (overridden ? '<button class="mt-2 text-[11px] text-blue-500 underline" onclick="setTodayPlanType(\'default\')">↺ 恢复按星期课表</button>' : '')
+        + '</div>';
     }
     function getTodayTDEE() {
       const bmr = appData.profile.bmr || 1447;
@@ -5156,7 +5238,7 @@ let PRODUCT_LIBRARY = {
         const training = TRAINING_LIBRARY[todayType];
         const burnInfo = getTanshiMacrosV2(todayType);
         html = `
-          ${trainingWeekStripHtml()}
+          ${trainingWeekStripHtml()}${todayPlanSwitcherHtml()}
           <div class="mb-6">
             <div class="flex items-center justify-between mb-4">
               <h2 class="text-xl font-bold">今日训练 · ${training.name}</h2>
@@ -5301,7 +5383,7 @@ let PRODUCT_LIBRARY = {
       } else {
         // v2.4.53：已停跳绳（关节痛主因）——休息日完全休息，无有氧安排
         html = `
-          ${trainingWeekStripHtml()}
+          ${trainingWeekStripHtml()}${todayPlanSwitcherHtml()}
           <div class="text-center py-8">
             <div class="text-5xl mb-4">🛋️</div>
             <h3 class="text-xl font-bold text-gray-800 mb-2">今日休息日 · 力量停</h3>
