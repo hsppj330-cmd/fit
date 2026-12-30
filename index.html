@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.5.3";
+    const VERSION = "2.5.4";
     const DATA_VERSION = 22;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -5004,14 +5004,20 @@ let PRODUCT_LIBRARY = {
       if (view === 'settings') renderSettingsView();
     }
     
-    function addMessage(role, text) {
+    function escapeHtml(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function addMessage(role, text, allowHtml) {
       const container = document.getElementById('chat-messages');
       const isUser = role === 'user';
+      const safeText = allowHtml ? text : escapeHtml(text);
       const div = document.createElement('div');
       div.className = `chat-bubble flex ${isUser ? 'justify-end' : 'justify-start'}`;
       div.innerHTML = `
         <div class="max-w-[85%] ${isUser ? 'bg-blue-500 text-white rounded-2xl rounded-br-md' : 'bg-white text-gray-800 rounded-2xl rounded-bl-md shadow-sm'} px-4 py-3 text-sm whitespace-pre-wrap">
-          ${text}
+          ${safeText}
         </div>
       `;
       container.appendChild(div);
@@ -5971,11 +5977,28 @@ let PRODUCT_LIBRARY = {
       if (lunchCount === null) return;
       const dinnerCount = prompt(typeLabel + '晚餐入库几份？（输入数字）', defaultCount);
       if (dinnerCount === null) return;
-      appData.mealStock[lunchKey] = (appData.mealStock[lunchKey] || 0) + parseInt(lunchCount);
-      appData.mealStock[dinnerKey] = (appData.mealStock[dinnerKey] || 0) + parseInt(dinnerCount);
+      const li = parseInt(lunchCount, 10), di = parseInt(dinnerCount, 10);
+      if (!Number.isFinite(li) || !Number.isFinite(di) || li < 0 || di < 0) {
+        alert('入库份数需为不小于 0 的整数，本次未入库（库存未改动）。');
+        return;
+      }
+      appData.mealStock[lunchKey] = (appData.mealStock[lunchKey] || 0) + li;
+      appData.mealStock[dinnerKey] = (appData.mealStock[dinnerKey] || 0) + di;
       saveData();
       renderDietView();
       addMessage('assistant', `✅ 入库完成：${type === 'train' ? '高碳餐' : '低碳餐'} 午餐 +${lunchCount}份，晚餐 +${dinnerCount}份\n当前库存：午餐 ${appData.mealStock[lunchKey]} 份，晚餐 ${appData.mealStock[dinnerKey]} 份`);
+    }
+
+    // v2.5.4：计划餐打卡的标准类型；练后粉必须独立，旧实现把它映射成 dinner，
+    // 会导致喝粉后晚餐被判定“已吃”而无法打卡、晚餐盒库存漏扣。
+    function plannedMealType(mealKey) {
+      if (mealKey === 'breakfast') return 'breakfast';
+      if (mealKey === 'lunch') return 'lunch';
+      if (mealKey === 'postWorkout') return 'postWorkout';
+      return 'dinner';
+    }
+    function plannedMealLabel(mealKey) {
+      return { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', postWorkout: '练后餐' }[mealKey] || '这餐';
     }
 
     function recordPlannedMeal(mealKey) {
@@ -5995,11 +6018,12 @@ let PRODUCT_LIBRARY = {
       // v2.4.27：防重复打卡检查
       if (!appData.mealRecords) appData.mealRecords = {};
       if (!appData.mealRecords[today]) appData.mealRecords[today] = [];
-      const alreadyEaten = appData.mealRecords[today].some(r => r.planned && r.type === (mealKey === 'breakfast' ? 'breakfast' : mealKey === 'lunch' ? 'lunch' : 'dinner'));
+      const mealType = plannedMealType(mealKey);
+      const alreadyEaten = appData.mealRecords[today].some(r => r.planned && r.type === mealType);
       if (alreadyEaten) { alert('今天这餐已经打过卡了，不要重复点哦'); return; }
       const meal = dayPlan.meals[mealKey];
       appData.mealRecords[today].push({
-        type: mealKey === 'breakfast' ? 'breakfast' : mealKey === 'lunch' ? 'lunch' : 'dinner',
+        type: mealType,
         planned: true,
         foods: meal.items.map(it => it.name + ' ' + it.grams + 'g').join('、'),
         kcal: meal.sum.calories, protein: meal.sum.protein, carbs: meal.sum.carbs, fat: meal.sum.fat,
@@ -6016,7 +6040,7 @@ let PRODUCT_LIBRARY = {
       }
       saveData();
       renderDailyDiet();
-      addMessage('assistant', '已打卡' + (mealKey === 'breakfast' ? '早餐' : mealKey === 'lunch' ? '午餐' : '晚餐') + '：' + meal.sum.calories + 'kcal / 蛋白' + meal.sum.protein + 'g，看板已联动');
+      addMessage('assistant', '已打卡' + plannedMealLabel(mealKey) + '：' + meal.sum.calories + 'kcal / 蛋白' + meal.sum.protein + 'g，看板已联动');
     }
 
     function addManualFood(type) {
@@ -6063,7 +6087,7 @@ let PRODUCT_LIBRARY = {
         const stockKey = isCookedMeal ? (key + '_' + (isTrainDay ? 'train' : 'rest')) : null;
         const stockLeft = stockKey ? (appData.mealStock && appData.mealStock[stockKey] !== undefined ? appData.mealStock[stockKey] : 0) : null;
         // v2.4.27：检查这餐今天是否已吃过
-        const mealType = key === 'breakfast' ? 'breakfast' : key === 'lunch' ? 'lunch' : 'dinner';
+        const mealType = plannedMealType(key);
         const alreadyEaten = appData.mealRecords && appData.mealRecords[today] && appData.mealRecords[today].some(r => r.planned && r.type === mealType);
         if (meal) {
           return `
@@ -6072,7 +6096,7 @@ let PRODUCT_LIBRARY = {
                 <h3 class="font-medium">${label}${stockLeft !== null ? ' <span class="text-xs font-normal text-gray-500">(剩 ' + stockLeft + ' 份)</span>' : ''}</h3>
                 ${alreadyEaten 
                   ? '<span class="text-xs bg-gray-300 text-gray-600 px-3 py-1.5 rounded-lg">✓ 已吃</span>'
-                  : '<button class="text-xs bg-green-500 text-white px-3 py-1.5 rounded-lg" onclick="recordPlannedMeal(\'' + key + '\')">这餐吃了</button>'}
+                  : '<button class="text-xs bg-green-500 text-white px-3 py-1.5 rounded-lg" onclick="recordPlannedMeal(\'' + key + '\')">' + (key === 'postWorkout' ? '已喝' : '这餐吃了') + '</button>'}
               </div>
               <div class="text-sm text-gray-600 space-y-0.5">${meal.items.map(it => { const showG = isCookedMeal ? (cookedWeightGrams(it.name, it.grams) || it.grams) : it.grams; const dispName = (it.name === '琵琶腿' && isCookedMeal) ? '卤鸡腿肉(熟·去骨去皮)' : it.name; return '<div>· ' + dispName + ' ' + showG + 'g（' + it.kcal + 'kcal）</div>'; }).join('')}</div>
               <div class="text-xs text-gray-400 mt-2">合计 ${meal.sum.calories}kcal · 蛋白${meal.sum.protein}g · 碳水${meal.sum.carbs}g · 脂肪${meal.sum.fat}g${meal.cost ? ' · 约' + meal.cost + '元' : ''}</div>
@@ -6771,11 +6795,11 @@ let PRODUCT_LIBRARY = {
             addMessage('assistant', "识别失败，请手动输入数据，比如直接说「体重66kg体脂20.2%」");
           }
         } else {
-          const err = window._aiError || "未知错误（API未配置或请求失败）";
+          const err = escapeHtml(window._aiError || "未知错误（API未配置或请求失败）");
           addMessage('assistant', "❌ 图片识别失败：" + err + "\n\n· 体测：上传Keep体脂秤截图\n· 商品：上传多多买菜商品详情截图\n· 训练打卡：上传Keep训练完成截图\n· 餐食记录：上传餐食照片\n\n<div class='mt-2 flex flex-wrap gap-2'>"
             + "<button onclick=\"retryLastImage()\" class='px-3 py-1.5 rounded-lg bg-blue-500 text-white text-xs'>🔄 重试识别</button>"
             + "<button onclick=\"quickFillBody()\" class='px-3 py-1.5 rounded-lg bg-emerald-500 text-white text-xs'>✍️ 填入本次体测数据</button>"
-            + "</div>");
+            + "</div>", true);
           console.error("图片识别失败，callAI返回：", classify, "错误：", window._aiError);
         }
       };
