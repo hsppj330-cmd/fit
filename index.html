@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.86";
+    const VERSION = "2.4.87";
     const DATA_VERSION = 20;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2442,7 +2442,33 @@ let PRODUCT_LIBRARY = {
               appData.bodyRecords.sort((a, b) => a.date < b.date ? -1 : 1);
               saveData();
             }
-          } catch (e) {}
+            // v2.4.87：训练记录此前下载时完全不合并（只合并了 bodyRecords），
+            // 多端/重装后云端训练打卡拉不下来。按 日期+类型+名称+时长 去重合并。
+            if (Array.isArray(bd.trainingRecords) && bd.trainingRecords.length) {
+              appData.trainingRecords = Array.isArray(appData.trainingRecords) ? appData.trainingRecords : [];
+              const tkey = r => [r.date, r.type, r.name, r.duration, r.actualCalories].join('|');
+              const exist = new Set(appData.trainingRecords.map(tkey));
+              let added = 0;
+              bd.trainingRecords.forEach(r => {
+                if (!r || !r.date || !r.type) return;
+                const k = tkey(r);
+                if (!exist.has(k)) { appData.trainingRecords.push(r); exist.add(k); added++; }
+              });
+              if (added) {
+                appData.trainingRecords.sort((a, b) => a.date < b.date ? -1 : (a.date > b.date ? 1 : 0));
+                if (bd.trainingBurnToday && typeof bd.trainingBurnToday === 'object') {
+                  appData.trainingBurnToday = appData.trainingBurnToday || {};
+                  Object.keys(bd.trainingBurnToday).forEach(d => {
+                    // 同日消耗取较大值，避免两端各自累加后重复翻倍
+                    const nv = parseFloat(bd.trainingBurnToday[d]) || 0;
+                    const cv = parseFloat(appData.trainingBurnToday[d]) || 0;
+                    if (nv > cv) appData.trainingBurnToday[d] = nv;
+                  });
+                }
+                saveData();
+              }
+            }
+          } catch (e) { console.error('身体数据合并失败(已隔离)', e); }
         }
         
         renderTrainingView();
@@ -2631,6 +2657,82 @@ let PRODUCT_LIBRARY = {
     function getHighCarbDayNames() {
       const names = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
       return names.filter((n, i) => ['push', 'pull', 'legs'].includes(getPlannedTypeForDOW(i + 1)));
+    }
+
+    // v2.4.87：训练页「今日是否已练 + 本周课表对照」。课表按星期固定，不随打卡推进，
+    // 这里只做可见性，不自动顺延、不改配餐。
+    const TRAIN_TYPE_LABEL = { push: '上A', pull: '上B', legs: '下A', abs: '下B', rest: '休' };
+    const STRENGTH_REC_TYPES = ['push', 'pull', 'legs', 'abs', 'full_body'];
+    function trainingTypeLabel(t) { return TRAIN_TYPE_LABEL[t] || '休'; }
+    function strengthRecordsOn(dateStr) {
+      return (appData.trainingRecords || []).filter(r => r && r.date === dateStr && STRENGTH_REC_TYPES.includes(r.type));
+    }
+    function getTrainingWeekStatus(refDate) {
+      const base = refDate ? new Date(refDate) : new Date();
+      const dow = base.getDay() || 7;
+      const mon = new Date(base.getFullYear(), base.getMonth(), base.getDate() - (dow - 1));
+      const dayNames = ['一', '二', '三', '四', '五', '六', '日'];
+      const days = [];
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(mon); d.setDate(mon.getDate() + i);
+        const dateStr = toLocalStr(d);
+        const type = getPlannedTypeForDate(d);
+        const recs = strengthRecordsOn(dateStr);
+        days.push({ date: dateStr, name: dayNames[i], type: type, label: trainingTypeLabel(type), trained: recs.length > 0, records: recs });
+      }
+      const todayStr = getTodayStr();
+      const todayType = getTodayType();
+      const todayRecords = strengthRecordsOn(todayStr);
+      // 下一次训练（从明天起找第一个非 rest）
+      let nextLabel = '本周已无训练日';
+      for (let i = 1; i <= 7; i++) {
+        const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+        const t = getPlannedTypeForDate(d);
+        if (t && t !== 'rest') { nextLabel = toLocalStr(d).slice(5) + ' ' + trainingTypeLabel(t); break; }
+      }
+      // 同一部位本周实际打卡次数（用于「周一临时练了腿、周三又排腿」的温和提示）
+      const typeCount = {};
+      days.forEach(dy => dy.records.forEach(r => { if (['push','pull','legs','abs'].includes(r.type)) typeCount[r.type] = (typeCount[r.type] || 0) + 1; }));
+      return { todayStr, todayType, todayLabel: trainingTypeLabel(todayType), todayDone: todayRecords.length > 0, todayRecords, days, nextLabel, typeCount };
+    }
+    function trainingWeekStripHtml() {
+      const st = getTrainingWeekStatus();
+      const chips = st.days.map(dy => {
+        const isToday = dy.date === st.todayStr;
+        const trainDay = dy.type !== 'rest';
+        let cls = 'bg-gray-100 text-gray-400';
+        if (dy.trained) cls = 'bg-green-500 text-white';
+        else if (trainDay) cls = 'bg-blue-500 text-white';
+        const ring = isToday ? ' ring-2 ring-green-500 ring-offset-1' : '';
+        const title = dy.records.length ? (' title="已记录：' + dy.records.map(r => r.name || '训练').join('、') + '"') : '';
+        return '<div class="flex flex-col items-center rounded-lg py-1 px-0.5 ' + cls + ring + '"' + title + '>'
+          + '<span class="text-[10px] opacity-80">' + dy.name + '</span>'
+          + '<span class="text-xs font-semibold leading-tight">' + dy.label + (dy.trained ? '✓' : '') + '</span></div>';
+      }).join('');
+      let banner;
+      if (st.todayType && st.todayType !== 'rest') {
+        if (st.todayDone) {
+          const names = st.todayRecords.map(r => r.name || st.todayLabel).join('、');
+          banner = '<div class="bg-green-50 border border-green-200 rounded-xl p-3 mb-3 text-sm text-green-800 leading-relaxed">'
+            + '✅ <b>今日已打卡：' + names + '</b>。课表按星期固定（周一上A / 周三下A / 周五上B / 周六下B），提前练或补练都不会让它自动顺延；下一次：<b>' + st.nextLabel + '</b>。</div>';
+        } else {
+          banner = '<div class="bg-blue-50 border border-blue-200 rounded-xl p-3 mb-3 text-sm text-blue-800 leading-relaxed">'
+            + '📅 今天按固定课表是 <b>' + st.todayLabel + ' 日</b>。练完在下方打卡。课表是「按星期」排的，不是「练一次推进一次」——周一练过不会自动取消周三的下A。下一次：<b>' + st.nextLabel + '</b>。</div>';
+        }
+      } else {
+        banner = '<div class="bg-gray-50 border border-gray-200 rounded-xl p-3 mb-3 text-sm text-gray-700 leading-relaxed">'
+          + '🛋️ 今天是休息日。下一次训练：<b>' + st.nextLabel + '</b>。</div>';
+      }
+      // 同部位一周内已打卡 ≥2 次（且课表本身每周只排一次该部位）→ 提示恢复/调换，不自动改
+      let warn = '';
+      Object.keys(st.typeCount).forEach(t => {
+        if (st.typeCount[t] >= 2) {
+          warn += '<div class="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-3 text-xs text-amber-800 leading-relaxed">'
+            + '⚠️ 本周「' + trainingTypeLabel(t) + '」已打卡 ' + st.typeCount[t] + ' 次。如果其中一次是临时把别的部位换成了它，短期重复练同一部位要注意恢复；同属周一/三/五高碳日的训练内容可以互换（不影响已备好的餐），需要的话告诉我把哪天换成什么。</div>';
+        }
+      });
+      return '<div class="mb-4">' + banner + warn
+        + '<div class="grid grid-cols-7 gap-1 text-center">' + chips + '</div></div>';
     }
     function getTodayTDEE() {
       const bmr = appData.profile.bmr || 1447;
@@ -3648,6 +3750,8 @@ let PRODUCT_LIBRARY = {
       appData.trainingBurnToday[today] = (appData.trainingBurnToday[today] || 0) + (training.calories || 200);
       
       saveData();
+      // v2.4.87：训练打卡此前只存本机、不上云（云端 trainingRecords 停在旧日期），重装/换机会丢
+      if (appData.settings && appData.settings.gitToken) { gistPutAll()['catch'](function () {}); }
       return { success: true, message: `已记录今日${training.name}训练完成。\n预计消耗约${training.calories || 200}大卡，今日热量目标已自动上调。\n📈 渐进超负荷：下次同部位训练同动作 +1-2 次/组；能完成全部组数就加重（上肢+2.5kg/只、下肢+5kg）。` };
     }
 
@@ -3663,6 +3767,8 @@ let PRODUCT_LIBRARY = {
       appData.trainingRecords.push({ date: today, type: type || "full_body", name: name || typeName, duration: dur, actualCalories: kcal, fatigue: 8, source: "keep" });
       appData.trainingBurnToday[today] = (appData.trainingBurnToday[today] || 0) + kcal;
       saveData();
+      // v2.4.87：对话/截图打卡同样异步上云，失败静默（本机已存，不影响打卡）
+      if (appData.settings && appData.settings.gitToken) { gistPutAll()['catch'](function () {}); }
       const proteinSuggest = Math.round(appData.profile.weight * 0.4);
       return { success: true, message: `✅ 已记录${name || typeName}完成（${dur}分钟 · ${kcal}大卡）\n\n💪 练后补充建议：\n· 30分钟内补蛋白约 ${proteinSuggest}g（≈${Math.round(proteinSuggest / 7)}个全蛋 或 ${Math.round(proteinSuggest / 24 * 100)}g鸡胸肉）\n· 今日配餐目标不变（按当日训练/休息档位），额外消耗 = 更大缺口，助燃脂\n· 下一餐优先：高蛋白+主食（补糖原助恢复）` };
     }
@@ -5050,6 +5156,7 @@ let PRODUCT_LIBRARY = {
         const training = TRAINING_LIBRARY[todayType];
         const burnInfo = getTanshiMacrosV2(todayType);
         html = `
+          ${trainingWeekStripHtml()}
           <div class="mb-6">
             <div class="flex items-center justify-between mb-4">
               <h2 class="text-xl font-bold">今日训练 · ${training.name}</h2>
@@ -5182,6 +5289,7 @@ let PRODUCT_LIBRARY = {
       } else {
         // v2.4.53：已停跳绳（关节痛主因）——休息日完全休息，无有氧安排
         html = `
+          ${trainingWeekStripHtml()}
           <div class="text-center py-8">
             <div class="text-5xl mb-4">🛋️</div>
             <h3 class="text-xl font-bold text-gray-800 mb-2">今日休息日 · 力量停</h3>
