@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.87";
+    const VERSION = "2.4.88";
     const DATA_VERSION = 20;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -5285,6 +5285,18 @@ let PRODUCT_LIBRARY = {
             </div>
           </div>
         `;
+        // v2.4.88：统一打卡区——课表与实际训练可能不一致（如周一临时练了腿、周三课表仍是腿），
+        // 旧版只能按今日模板打卡，会把实际练的部位记错。这里允许按实际部位打卡；不改动配餐。
+        const altTypes = [['push','上A'],['legs','下A'],['pull','上B'],['abs','下B']].filter(x => x[0] !== todayType);
+        html += `
+          <div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100 mt-4">
+            <div class="text-sm font-semibold text-gray-800 mb-2">✅ 完成打卡</div>
+            <button class="w-full bg-blue-500 text-white py-2.5 rounded-lg text-sm font-medium" onclick="completeTraining()">按今日课表「${training.name}」打卡</button>
+            <div class="text-xs text-gray-400 mt-3 mb-1.5">临时换成了别的部位？按<b>实际训练</b>打卡（同为高碳/低碳口径，不影响已备好的餐）：</div>
+            <div class="grid grid-cols-3 gap-2">
+              ${altTypes.map(([v,l]) => `<button class="py-2 rounded-lg text-xs font-medium bg-gray-100 text-gray-700 hover:bg-gray-200" onclick="completeTrainingAs('${v}')">实际练了 ${l}</button>`).join('')}
+            </div>
+          </div>`;
         html += `</div></div>`;
       } else {
         // v2.4.53：已停跳绳（关节痛主因）——休息日完全休息，无有氧安排
@@ -5317,6 +5329,15 @@ let PRODUCT_LIBRARY = {
       const result = quickRecordTraining(type);
       alert(result.message);
       renderDashboard();
+      try { renderTrainingView(); } catch (e) {}
+    }
+    // v2.4.88：按实际训练部位打卡（课表类型与实际不符时使用），仍写今天、走同一套去重/上云
+    function completeTrainingAs(type) {
+      if (!['push', 'pull', 'legs', 'abs'].includes(type)) { alert('未知训练类型'); return; }
+      const result = quickRecordTraining(type);
+      alert(result.message);
+      renderDashboard();
+      try { renderTrainingView(); } catch (e) {}
     }
     
     // v2.3.6: calendar + override
