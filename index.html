@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.5.1";
+    const VERSION = "2.5.2";
     const DATA_VERSION = 21;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -3875,7 +3875,7 @@ let PRODUCT_LIBRARY = {
       // v2.5.0（用户明确）：取消训练打卡与历史记录。排程按日期循环 + 漏练顺延，
       // 训练消耗已按课程 MET 固定计入当日 TDEE，不再依赖打卡写入。保留函数仅为兼容旧指令/AI 工具调用。
       const label = (typeof trainingTypeLabel === 'function' && TRAIN_TYPE_LABEL[type]) ? trainingTypeLabel(type) : '今天的训练';
-      return { success: true, skipped: true, message: '已按日程安排「' + label + '」，无需打卡。\n今天若没练，在「训练」页点「今天休息·顺延」，后续课表整体后移一天。' };
+      return { success: true, skipped: true, message: '已按日程安排「' + label + '」，无需打卡。\n今天若没练，在「训练」页点「今天没练 · 顺延」，后续课表整体后移一天。' };
     }
 
     // ========== Keep 跟练打卡：记录实际训练时长/消耗并联动 ==========
@@ -5454,7 +5454,7 @@ let PRODUCT_LIBRARY = {
     // 序列停在当前节、不跳不补。保留函数名仅为兼容旧缓存页面/旧指令调用，
     // 不再改 trainingShift、不清单日覆盖、不重算周计划（避免误动已冻结备餐）。
     function shiftTrainingPlan() {
-      try { alert('课表按日期自动循环。今天没练时，用「今天休息·顺延」把后续整体后移一天。'); } catch (e) {}
+      try { alert('课表按日期自动循环。今天没练时，用「今天没练 · 顺延」把后续整体后移一天。'); } catch (e) {}
     }
 
     // v2.5.0：月历按「日期循环 + 顺延」完整展示，只读、无打卡、无手动编辑。
@@ -5507,7 +5507,7 @@ let PRODUCT_LIBRARY = {
     }
     // v2.5.0：日历只读；保留函数名兼容旧调用，不再写单日休息。
     function toggleDayType() {
-      try { alert('课表按日期自动循环，无需手动标记。\n某天没练时，到「训练」页点「今天休息·顺延」，后续会整体后移一天。'); } catch (e) {}
+      try { alert('课表按日期自动循环，无需手动标记。\n某天没练时，到「训练」页点「今天没练 · 顺延」，后续会整体后移一天。'); } catch (e) {}
     }
 
     // v2.5.0：训练日历容器（只读循环课表；顺延操作在训练页/每日饮食条）。
