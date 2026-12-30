@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.90";
+    const VERSION = "2.4.91";
     const DATA_VERSION = 20;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2649,12 +2649,16 @@ let PRODUCT_LIBRARY = {
           : '今天按大课高碳训练餐（约1438kcal）计算；上A/下A/上B 互换克数完全相同。';
       alert('已把今天安排为：' + trainingTypeLabel(cur) + '。\n' + tierMsg + '\n已冻的周餐克数没有改动；取餐时按高碳/低碳档位拿对应餐盒即可。');
     }
-    // 今日类型与基准消耗 TDEE。v2.4.89 优先级：今日实际打卡 > 单日手动安排(override) > 星期模板。
-    // 打卡后消耗/缺口/今日目标按实际训练类型走；未打卡时保留星期节奏与手动改期。
+    // 今日类型与基准消耗 TDEE。
+    // v2.4.91：真正改为「练一次推进一次」——今日实际打卡 > 今日手动安排(override，含休息)
+    // > 滚动序列下一节；星期模板不再决定今天，只用于未来日历与周采购/食谱模板。
+    // 有事没练：不打卡、点「休息」即可，序列停在当前下一节，延后不跳、不补双倍。
     function getTodayType() {
       const logged = getTodayLoggedType();
       if (logged) return logged;
-      return getPlannedTypeForDate(new Date());
+      const ov = getTodayOverride();
+      if (ov) return ov;
+      return getNextSequenceType();
     }
     // v2.4.39：消耗口径统一改为 Keep 预览实测——力量消耗按日（推169/拉189/腿335/腹肌134）
     // v2.4.77：力量消耗改回 MET 实测估算（旧「Keep 预览值」腿部 335 已证虚高——
@@ -2725,56 +2729,74 @@ let PRODUCT_LIBRARY = {
       const dow = base.getDay() || 7;
       const mon = new Date(base.getFullYear(), base.getMonth(), base.getDate() - (dow - 1));
       const dayNames = ['一', '二', '三', '四', '五', '六', '日'];
+      const todayStr = getTodayStr();
       const days = [];
       for (let i = 0; i < 7; i++) {
         const d = new Date(mon); d.setDate(mon.getDate() + i);
         const dateStr = toLocalStr(d);
-        const type = getPlannedTypeForDate(d);
         const recs = strengthRecordsOn(dateStr);
-        days.push({ date: dateStr, name: dayNames[i], type: type, label: trainingTypeLabel(type), trained: recs.length > 0, records: recs });
+        const isToday = dateStr === todayStr;
+        const isFuture = dateStr > todayStr; // YYYY-MM-DD 可直接字典序比较
+        let type, label, state;
+        if (recs.length) {
+          // v2.4.91：chip 名字以「实际打卡部位」为准，不再套星期模板（补录/临时换部位时不再显示错）
+          type = recs[recs.length - 1].type; label = trainingTypeLabel(type); state = 'done';
+        } else if (isToday) {
+          type = getTodayType(); label = trainingTypeLabel(type); state = (type === 'rest' ? 'rest-today' : 'pending');
+        } else if (isFuture) {
+          type = getPlannedTypeForDate(d); label = trainingTypeLabel(type); state = 'future';
+        } else {
+          type = null; label = '—'; state = 'missed'; // 过去且无记录：不臆造是休息还是漏练
+        }
+        days.push({ date: dateStr, name: dayNames[i], type, label, state, trained: recs.length > 0, records: recs });
       }
-      const todayStr = getTodayStr();
       const todayType = getTodayType();
       const todayRecords = strengthRecordsOn(todayStr);
-      // 下一次训练（从明天起找第一个非 rest）
-      let nextLabel = '本周已无训练日';
-      for (let i = 1; i <= 7; i++) {
-        const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
-        const t = getPlannedTypeForDate(d);
-        if (t && t !== 'rest') { nextLabel = toLocalStr(d).slice(5) + ' ' + trainingTypeLabel(t); break; }
-      }
-      // 同一部位本周实际打卡次数（用于「周一临时练了腿、周三又排腿」的温和提示）
+      const seq = getNextSequenceType();
+      const lastType = getLastCompletedWorkoutType();
+      let lastDate = null;
+      (appData.trainingRecords || []).forEach(r => {
+        if (r && WORKOUT_SEQUENCE.includes(r.type) && r.date && r.date <= todayStr && (!lastDate || r.date > lastDate)) lastDate = r.date;
+      });
       const typeCount = {};
       days.forEach(dy => dy.records.forEach(r => { if (['push','pull','legs','abs'].includes(r.type)) typeCount[r.type] = (typeCount[r.type] || 0) + 1; }));
-      return { todayStr, todayType, todayLabel: trainingTypeLabel(todayType), todayDone: todayRecords.length > 0, todayRecords, days, nextLabel, typeCount };
+      return { todayStr, todayType, todayLabel: trainingTypeLabel(todayType), todayDone: todayRecords.length > 0,
+               todayOverride: getTodayOverride(), todayRecords, days, seq, seqLabel: trainingTypeLabel(seq),
+               lastType, lastLabel: trainingTypeLabel(lastType), lastDate, typeCount };
     }
     function trainingWeekStripHtml() {
       const st = getTrainingWeekStatus();
       const chips = st.days.map(dy => {
         const isToday = dy.date === st.todayStr;
-        const trainDay = dy.type !== 'rest';
-        let cls = 'bg-gray-100 text-gray-400';
-        if (dy.trained) cls = 'bg-green-500 text-white';
-        else if (trainDay) cls = 'bg-blue-500 text-white';
-        const ring = isToday ? ' ring-2 ring-green-500 ring-offset-1' : '';
-        const title = dy.records.length ? (' title="已记录：' + dy.records.map(r => r.name || '训练').join('、') + '"') : '';
+        let cls;
+        if (dy.state === 'done') cls = 'bg-green-500 text-white';
+        else if (dy.state === 'pending') cls = 'bg-blue-50 border border-blue-400 text-blue-700';
+        else if (dy.state === 'rest-today') cls = 'bg-gray-200 text-gray-500';
+        else if (dy.state === 'future') cls = dy.type === 'rest' ? 'bg-gray-50 text-gray-300' : 'bg-blue-50/60 text-blue-300';
+        else cls = 'bg-gray-50 text-gray-300';
+        const ring = isToday && dy.state !== 'done' ? ' ring-2 ring-blue-400 ring-offset-1' : (isToday ? ' ring-2 ring-green-500 ring-offset-1' : '');
+        const title = dy.records.length ? (' title="已记录：' + dy.records.map(r => r.name || '训练').join('、') + '"')
+          : (dy.state === 'future' ? ' title="按星期模板预计（仅用于周采购参考）"' : '');
+        const mark = dy.trained ? '✓' : (dy.state === 'pending' ? '·' : '');
         return '<div class="flex flex-col items-center rounded-lg py-1 px-0.5 ' + cls + ring + '"' + title + '>'
           + '<span class="text-[10px] opacity-80">' + dy.name + '</span>'
-          + '<span class="text-xs font-semibold leading-tight">' + dy.label + (dy.trained ? '✓' : '') + '</span></div>';
+          + '<span class="text-xs font-semibold leading-tight">' + dy.label + mark + '</span></div>';
       }).join('');
       let banner;
-      if (st.todayType && st.todayType !== 'rest') {
-        if (st.todayDone) {
-          const names = st.todayRecords.map(r => r.name || st.todayLabel).join('、');
-          banner = '<div class="bg-green-50 border border-green-200 rounded-xl p-3 mb-3 text-sm text-green-800 leading-relaxed">'
-            + '✅ <b>今日已打卡：' + names + '</b>。课表按星期固定（周一上A / 周三下A / 周五上B / 周六下B），提前练或补练都不会让它自动顺延；下一次：<b>' + st.nextLabel + '</b>。</div>';
-        } else {
-          banner = '<div class="bg-blue-50 border border-blue-200 rounded-xl p-3 mb-3 text-sm text-blue-800 leading-relaxed">'
-            + '📅 今天按固定课表是 <b>' + st.todayLabel + ' 日</b>。练完在下方打卡。课表是「按星期」排的，不是「练一次推进一次」——周一练过不会自动取消周三的下A。下一次：<b>' + st.nextLabel + '</b>。</div>';
-        }
-      } else {
+      if (st.todayDone) {
+        const names = st.todayRecords.map(r => r.name || st.todayLabel).join('、');
+        banner = '<div class="bg-green-50 border border-green-200 rounded-xl p-3 mb-3 text-sm text-green-800 leading-relaxed">'
+          + '✅ <b>今日已打卡：' + names + '</b>。序列下一节：<b>' + st.seqLabel + '</b>（下次训练自动排到它；练一次推进一次，延后不补双倍）。</div>';
+      } else if (st.todayOverride === 'rest') {
         banner = '<div class="bg-gray-50 border border-gray-200 rounded-xl p-3 mb-3 text-sm text-gray-700 leading-relaxed">'
-          + '🛋️ 今天是休息日。下一次训练：<b>' + st.nextLabel + '</b>。</div>';
+          + '🛋️ 今天休息，序列停在 <b>' + st.seqLabel + '</b>，下次练它，不跳节、不补双倍。</div>';
+      } else if (st.lastType) {
+        banner = '<div class="bg-blue-50 border border-blue-200 rounded-xl p-3 mb-3 text-sm text-blue-800 leading-relaxed">'
+          + '📈 上次练的是 <b>' + st.lastLabel + '</b>' + (st.lastDate ? '（' + st.lastDate.slice(5) + '）' : '')
+          + '。按「练一次推进一次」，今天安排 <b>' + st.todayLabel + '</b>。练完在下方打卡即推进；今天不练就点下方「休息」，序列不跳。</div>';
+      } else {
+        banner = '<div class="bg-blue-50 border border-blue-200 rounded-xl p-3 mb-3 text-sm text-blue-800 leading-relaxed">'
+          + '📈 还没有训练打卡，今天从 <b>上A</b> 开始。练完打卡自动推进；有事没练就点「休息」，序列不跳。</div>';
       }
       // 同部位一周内已打卡 ≥2 次（且课表本身每周只排一次该部位）→ 提示恢复/调换，不自动改
       let warn = '';
@@ -2803,17 +2825,15 @@ let PRODUCT_LIBRARY = {
         return '<button class="' + base + cls + dot + '" onclick="setTodayPlanType(\'' + v + '\')">' + l + (seq === v && v !== 'rest' ? ' ·' : '') + '</button>';
       }).join('');
       const overridden = !!getTodayOverride();
-      const seqHint = (cur !== seq && cur !== 'rest')
-        ? '按打卡进度下一练建议 <b>' + trainingTypeLabel(seq) + '</b>（蓝圈）；它与当前课表部位同属高碳餐，互换不改克数。'
-        : (cur === 'rest'
-            ? '今天默认休息；若临时补练，点对应课档，餐与缺口会按训练日重算。'
-            : '按打卡进度，今天可练 <b>' + trainingTypeLabel(seq) + '</b>（蓝圈为序列下一节）。');
+      const seqHint = cur === 'rest'
+        ? '今天休息，序列停在 <b>' + trainingTypeLabel(seq) + '</b>；若临时补练，点对应部位，餐与缺口按训练日重算。'
+        : '按打卡进度，当前安排 <b>' + trainingTypeLabel(cur) + '</b>（蓝点为序列下一节）。上A/下A/上B 都是高碳餐，下B与休息是低碳餐、下B另加一勺粉。';
       return '<div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100 mb-4">'
         + '<div class="text-sm font-semibold text-gray-800 mb-1.5">今天实际怎么安排？</div>'
         + '<div class="grid grid-cols-5 gap-1.5">' + btns + '</div>'
         + '<div class="text-[11px] text-gray-500 leading-relaxed mt-2">' + seqHint
         + ' 有事没练就点「休息」，下次练时序列不跳、不补双倍。</div>'
-        + (overridden ? '<button class="mt-2 text-[11px] text-blue-500 underline" onclick="setTodayPlanType(\'default\')">↺ 恢复按星期课表</button>' : '')
+        + (overridden ? '<button class="mt-2 text-[11px] text-blue-500 underline" onclick="setTodayPlanType(\'default\')">↺ 清除手动选择，回到序列建议</button>' : '')
         + '</div>';
     }
     function getTodayTDEE() {
@@ -5269,7 +5289,7 @@ let PRODUCT_LIBRARY = {
         if (todayType === 'abs') {
           html += `
           <div class="bg-green-50 rounded-xl p-3 text-sm text-green-800 leading-relaxed">
-            🔸 <b>周六是「短而紧」的一天（v2.4.77 从 24 组压到 17 组 / 33 分钟）</b>：后侧链（RDL 4+单腿硬拉 2+2+哑铃臀冲 3）11 组 + 核心（卷腹 2+平板 2+侧支撑 2）6 组。<br>
+            🔸 <b>下B是「短而紧」的一节（v2.4.77 从 24 组压到 17 组 / 33 分钟）</b>：后侧链（RDL 4+单腿硬拉 2+2+哑铃臀冲 3）11 组 + 核心（卷腹 2+平板 2+侧支撑 2）6 组。<br>
             为什么砍：今天吃的是休息日餐 + 练后乳清（1319 大卡），起跑线比其它训练日多 124 大卡，要靠缩短训练才和别的训练日齐平；而且这是全周碳水最低的一天，在糖原耗竭状态下堆 24 组，后 8 组是硬撑、刺激不增。<br>
             腰肌劳损友好原则：全程「抗伸展 + 抗旋转 + 抗侧屈」，不做负重转体、不做仰卧举腿到腰离地。<br>
             🍚 <b>饮食口径</b>：今天按<b>休息日餐</b>吃（碳水 84g），练后 30g 蛋白粉照常补。
@@ -5373,7 +5393,7 @@ let PRODUCT_LIBRARY = {
         html += `
           <div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100 mt-4">
             <div class="text-sm font-semibold text-gray-800 mb-2">✅ 完成打卡</div>
-            <button class="w-full bg-blue-500 text-white py-2.5 rounded-lg text-sm font-medium" onclick="completeTraining()">按今日课表「${training.name}」打卡</button>
+            <button class="w-full bg-blue-500 text-white py-2.5 rounded-lg text-sm font-medium" onclick="completeTraining()">完成「${training.name}」并打卡推进</button>
             <div class="text-xs text-gray-400 mt-3 mb-1.5">临时换成了别的部位？按<b>实际训练</b>打卡（同为高碳/低碳口径，不影响已备好的餐）：</div>
             <div class="grid grid-cols-3 gap-2">
               ${altTypes.map(([v,l]) => `<button class="py-2 rounded-lg text-xs font-medium bg-gray-100 text-gray-700 hover:bg-gray-200" onclick="completeTrainingAs('${v}')">实际练了 ${l}</button>`).join('')}
@@ -6131,6 +6151,7 @@ let PRODUCT_LIBRARY = {
             <div><div class="font-bold">${leftKcal}</div><div class="opacity-80 text-xs">剩余</div></div>
           </div>
         </div>
+        ${todayPlanSwitcherHtml()}
         <div class="space-y-3">
           ${mealTitle('breakfast', '早餐')}
           ${mealTitle('lunch', '午餐')}
