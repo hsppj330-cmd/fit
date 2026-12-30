@@ -426,8 +426,8 @@
   </div>
 
   <script>
-    const VERSION = "2.5.2";
-    const DATA_VERSION = 21;
+    const VERSION = "2.5.3";
+    const DATA_VERSION = 22;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
     
@@ -2195,6 +2195,16 @@ let PRODUCT_LIBRARY = {
         data.postponedDates = {};
         data.dataVersion = 21;
       }
+      if (data.dataVersion < 22) {
+        // v2.5.3：课表改为「锚点日期自动循环」（2026-12-30=上B）。
+        // 清掉旧的星期偏移/单日覆盖/顺延相位，避免与新锚点叠加导致起点错位；训练记录本就已清空。
+        data.trainingShift = 0;
+        data.trainingDayOverrides = {};
+        data.postponedDates = {};
+        data.scheduleDelay = 0;
+        data.lastPostponeDate = null;
+        data.dataVersion = 22;
+      }
       if (data.dataVersion < 19) {
         // v2.4.73 四日上下肢两分化（上肢A/下肢A/上肢B/下B）+ 两档配餐 + 周六练后乳清
         // 只推进版本号，不重建周配餐（食物克数与旧口径一致，避免扰动已冻好的备餐）
@@ -2666,15 +2676,22 @@ let PRODUCT_LIBRARY = {
     // 周一→周日：上A/休/下A/休/上B/下B/休。采购/周食谱总量仍用固定模板 getPlannedTypeForDOW；
     // 「今天/近期练什么、吃哪档」统一走 getScheduleType（顺延相位 + 当日休息覆盖）。
     const SCHEDULE_CYCLE = ['push', 'rest', 'legs', 'rest', 'pull', 'abs', 'rest'];
-    function _cycleDow(dateStr) {
+    // v2.5.3：课表起点锚定 2026-12-30（周三）= 上B(pull)，之后按 SCHEDULE_CYCLE 顺序随日期自动轮，
+    // 不再绑定「周一必须上A」。顺延仍由 postponedDates + cumPostponeDelay 叠加。
+    const CYCLE_ANCHOR_DATE = '2026-12-30';
+    const CYCLE_ANCHOR_INDEX = SCHEDULE_CYCLE.indexOf('pull'); // 4
+    function _cycleDayDiff(dateStr) {
       const m = String(dateStr || '').match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
       const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date();
-      return d.getDay() || 7;
+      const a = new Date(CYCLE_ANCHOR_DATE + 'T00:00:00');
+      return Math.round((d.getTime() - a.getTime()) / 86400000);
     }
-    function baseCycleTypeAt(dateStr) { return SCHEDULE_CYCLE[_cycleDow(dateStr) - 1]; }
+    function baseCycleTypeAt(dateStr) {
+      const idx = (((CYCLE_ANCHOR_INDEX + _cycleDayDiff(dateStr)) % 7) + 7) % 7;
+      return SCHEDULE_CYCLE[idx];
+    }
     function shiftedCycleTypeAt(dateStr, delay) {
-      const dow = _cycleDow(dateStr);
-      const idx = (((dow - 1 - (delay || 0)) % 7) + 7) % 7;
+      const idx = (((CYCLE_ANCHOR_INDEX + _cycleDayDiff(dateStr) - (delay || 0)) % 7) + 7) % 7;
       return SCHEDULE_CYCLE[idx];
     }
     // 截至某日期（含）累计顺延天数：顺延只会发生在当天，历史顺延次数决定该日相位。
@@ -4830,7 +4847,7 @@ let PRODUCT_LIBRARY = {
 
 【配餐模式 v2：周节点循环】
 1. 以周为节点：周初生成一周配餐计划（周一生成，存于 weeklyPlan），每天按计划吃，周末做周复盘（reviewWeekly：对比周初体重与当前体重，决定下周碳水调整）
-2. 排程（v2.5.0）：按日期固定循环「上A(push)·休·下A(legs)·休·上B(pull)·下B(abs)·休」，以 getTodayType()/getScheduleType() 为唯一口径；用户某天没练会点「顺延」（postponeToday），当天转休息且后续整体后移一天。不要使用训练打卡、滚动序列、trainingRecords 推断今天练什么，也不要建议用户打卡。固定周模板 ${getWeekTemplateDesc()} 用于周食谱与采购总量（3天高碳/4天低碳，下B为低碳+练后粉），顺延只影响近期实际档位，不重算已冻结的周食谱与采购克数
+2. 排程（v2.5.3）：课表以 2026-12-30=上B 为锚点按「上A·休·下A·休·上B·下B·休」顺序随日期自动循环（不绑定周一），一律以 getTodayType()/getScheduleType() 为唯一口径，不要按星期几推断部位；用户某天没练会点「顺延」（postponeToday），当天转休息且后续整体后移一天。不要使用训练打卡、滚动序列、trainingRecords 推断今天练什么，也不要建议用户打卡。固定周模板 ${getWeekTemplateDesc()} 用于周食谱与采购总量（3天高碳/4天低碳，下B为低碳+练后粉），顺延只影响近期实际档位，不重算已冻结的周食谱与采购克数
 3. 训练日碳水=按训练日热量目标反推（总消耗−400缺口−蛋白−脂肪后÷4），不是简单倍率×体重；休息日碳水同理按休息日热量反推（约84g）；蛋白2.0g/kg、脂肪0.8g/kg全天固定。用户说「碳水改成X倍」→ 调 profile.carbOverrideK 并重新配餐（该值仅展示用）
 3b. 当用户说「调整/调低/按建议来/改缺口/热量改」等（尤其上下文涉及缺口偏大、训练欲望低、掉秤快、犯困），必须调用 update_profile_setting 真正执行修改（缺口按当前设定 400，除非用户明确要求改），不得只回复方向让用户再选
 3c. 当用户问「缺口多少/几倍碳水/碳水倍率/热量目标/配餐参数/摄入多少」等数据查询，调用 query_plan_summary 直接给出计算好的数字；不要用 generate_week_plan_v2（那是生成/重算周餐用的）
