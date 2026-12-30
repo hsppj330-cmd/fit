@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.5.0";
+    const VERSION = "2.5.1";
     const DATA_VERSION = 21;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -2823,8 +2823,8 @@ let PRODUCT_LIBRARY = {
     function scheduleActionButtonsHtml(st) {
       st = st || getTrainingWeekStatus();
       return '<div class="flex gap-1.5 flex-shrink-0">'
-        + (st.canUndo ? '<button onclick="undoPostponeToday()" class="px-3 py-1.5 rounded-lg text-xs bg-white/70 text-blue-700 font-medium">↩ 撤销顺延</button>' : '')
-        + '<button onclick="postponeToday()" class="px-3 py-1.5 rounded-lg text-xs bg-gray-800 text-white font-medium">今天休息·顺延</button>'
+        + (st.canUndo ? '<button onclick="undoPostponeToday()" class="px-3 py-1.5 rounded-lg text-xs bg-white/70 text-blue-700 font-medium">撤销顺延</button>' : '')
+        + '<button onclick="postponeToday()" class="px-3 py-1.5 rounded-lg text-xs bg-gray-800 text-white font-medium">今天没练 · 顺延</button>'
         + '</div>';
     }
     function trainingWeekStripHtml() {
@@ -2857,8 +2857,8 @@ let PRODUCT_LIBRARY = {
         + '<div class="text-sm text-gray-700">今日日程：<b>' + st.todayLabel + '</b>'
         + (st.delay ? ' <span class="text-[11px] text-amber-600">已顺延' + st.delay + '天</span>' : '') + '</div>'
         + '<div class="flex gap-1.5 flex-shrink-0">'
-        + (st.canUndo ? '<button onclick="undoPostponeToday()" class="px-3 py-1.5 rounded-lg text-xs bg-gray-100 text-gray-600">撤销</button>' : '')
-        + '<button onclick="postponeToday()" class="px-3 py-1.5 rounded-lg text-xs bg-gray-700 text-white">没练·顺延</button>'
+        + (st.canUndo ? '<button onclick="undoPostponeToday()" class="px-3 py-1.5 rounded-lg text-xs bg-gray-100 text-gray-600">撤销顺延</button>' : '')
+        + '<button onclick="postponeToday()" class="px-3 py-1.5 rounded-lg text-xs bg-gray-700 text-white">今天没练 · 顺延</button>'
         + '</div></div>';
     }
     // v2.5.0：旧的五按钮手动部位切换已下线（保留空壳避免遗留调用报错）。
