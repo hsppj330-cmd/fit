@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.4.89";
+    const VERSION = "2.4.90";
     const DATA_VERSION = 20;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -6008,8 +6008,17 @@ let PRODUCT_LIBRARY = {
     function recordPlannedMeal(mealKey) {
       const today = getTodayStr();
       const dayName = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][new Date().getDay()];
-      const dayPlan = appData.weeklyPlan && appData.weeklyPlan.days ? appData.weeklyPlan.days[dayName] : null;
-      if (!dayPlan || !dayPlan.meals || !dayPlan.meals[mealKey]) { alert('本周配餐中该餐不存在，请先生成周餐'); return; }
+      const snapshot = appData.weeklyPlan && appData.weeklyPlan.days ? appData.weeklyPlan.days[dayName] : null;
+      // v2.4.90：实物只有高碳/低碳两类餐盒、不按星期贴标；打卡记账与扣库存必须按「今日实际档位」
+      // （打卡事实/手动切换优先），与 renderDailyDiet 显示口径一致。旧实现写死星期快照，
+      // 导致周三改成休息后，屏幕显示低碳餐、点打卡却按高碳克数记账并扣高碳库存。
+      const effectiveType = getTodayType();
+      let dayPlan = snapshot;
+      if (snapshot && snapshot.dayType !== effectiveType) {
+        const dm = computeDayMacros(effectiveType);
+        dayPlan = { dayType: effectiveType, macros: dm, meals: splitDayIntoMeals(dm, effectiveType) };
+      }
+      if (!dayPlan || !dayPlan.meals || !dayPlan.meals[mealKey]) { alert('该餐不存在，请先生成周餐'); return; }
       // v2.4.27：防重复打卡检查
       if (!appData.mealRecords) appData.mealRecords = {};
       if (!appData.mealRecords[today]) appData.mealRecords[today] = [];
@@ -6023,9 +6032,9 @@ let PRODUCT_LIBRARY = {
         kcal: meal.sum.calories, protein: meal.sum.protein, carbs: meal.sum.carbs, fat: meal.sum.fat,
         at: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
       });
-      // v2.4.18：午晚餐扣库存（高碳/低碳）
-      if ((mealKey === 'lunch' || mealKey === 'dinner') && dayPlan.dayType) {
-        const isTrainDay = ['push', 'pull', 'legs'].includes(dayPlan.dayType);
+      // v2.4.18：午晚餐扣库存（高碳 train / 低碳 rest；下B短课正餐与低碳相同，归 rest，练后粉不占餐盒库存）
+      if ((mealKey === 'lunch' || mealKey === 'dinner') && effectiveType) {
+        const isTrainDay = ['push', 'pull', 'legs'].includes(effectiveType);
         const stockKey = mealKey + '_' + (isTrainDay ? 'train' : 'rest');
         if (!appData.mealStock) appData.mealStock = {};
         if (appData.mealStock[stockKey] > 0) {
