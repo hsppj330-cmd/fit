@@ -426,7 +426,7 @@
   </div>
 
   <script>
-    const VERSION = "2.5.10";
+    const VERSION = "2.5.11";
     const DATA_VERSION = 22;
     const STORAGE_KEY = "fitness_ai_data_v200";
     const OLD_STORAGE_KEYS = ["fitness_ai_data_v150", "fitness_ai_data_v140", "fitness_ai_data_v130"];
@@ -906,21 +906,21 @@
         tips: "Keep 搜「辅助哑铃单腿硬拉」（本卡为右侧组）。扶凳稳定、慢放，用可控重量；动作稳定后再进阶到普通「哑铃单腿硬拉」。腰友好度🟢。"
       },
       {
-        id: "glute_bridge_weighted",
-        name: "哑铃臀冲",
+        id: "barbell_hip_thrust",
+        name: "杠铃臀推",
         target: "臀大肌",
         sets: 3,
-        reps: "12-15",
+        reps: "12-20",
         rest: "60秒",
-        beginnerWeight: "10kg",
-        advancedWeight: "20kg",
+        beginnerWeight: "杆+片12-16kg",
+        advancedWeight: "杆+片≤24kg",
         steps: [
-          { name: "起始姿势", desc: "上背（肩胛骨下沿）靠在哑铃凳长边，不是靠在脖子上；双脚略宽于髋踩实，把哑铃横压在髋前折痕处（可垫毛巾），双手扶住哑铃两端。", key: "肩胛靠凳、铃压髋前" },
-          { name: "顶髋", desc: "呼气脚跟蹬地把髋顶起，到躯干与大腿成一条线、小腿接近垂直地面，顶峰夹臀停2秒，肋骨下沉不外翻。", key: "夹臀2秒、不翻肋" },
-          { name: "下放", desc: "吸气用2-3秒控制下放到臀部离地约一拳，保持臀部张力，不在底部弹。", key: "控制下放、底部不弹" }
+          { name: "起始姿势", desc: "上背（肩胛骨与斜方肌后束）靠在稳固平凳边缘，不是脖子；杠铃套海绵垫或裹厚毛巾，横放在髋部折痕处，双手扶杆；双脚与髋同宽、脚尖微外八，顶端时小腿接近垂直。", key: "肩胛靠稳、杠铃垫软压髋" },
+          { name: "下放", desc: "吸气控制屈髋下放，臀部轻触地即起、不完全放松，保持臀部与大腿后侧张力。", key: "轻触地即起、不弹底" },
+          { name: "顶髋", desc: "呼气脚跟蹬地、臀部发力顶髋，到肩-髋-膝大致成线即可；肋骨下沉、骨盆微后倾、顶端夹臀停1-2秒，不靠挺腰把髋顶得更高。", key: "夹臀停1-2秒、不超伸塌腰" }
         ],
-        mistakes: ["错误：靠腰部反弓把髋顶更高 → 腰椎超伸，臀反而不发力", "错误：脚放太远 → 腘绳抢戏、臀没感觉", "错误：底部臀部着地完全放松 → 丢掉全程张力"],
-        tips: "v2.4.77：原写「杠铃臀冲」是错的——Keep 动作库没有独立的「杠铃臀冲」条目（该名只出现在健身房课程清单里，动作详情页其实叫「杠铃臀推」），所以你在 App 里搜不到。而且你的杠铃封顶 24kg，臀推是全身最强髋伸动作、常规按体重 1-2 倍练，24kg 连热身都算不上；加上一个人在家把杠铃横在髋上、肩胛压在凳沿，有滑落风险。改用哑铃：一对哑铃叠加比 24kg 杠铃好加载，顶部停 2 秒提高难度。Keep搜索：哑铃臀冲（你已确认库内有）。腰友好度🟢（上背有凳支撑、腰不剪切）。"
+        mistakes: ["错误：顶端过度挺腰、骨盆前倾，用腰部代偿 → 腰椎挤压", "错误：脚太远或太近 → 腘绳或膝盖抢戏、臀部没感觉", "错误：杠铃无垫直接压髋骨、凳子晃动", "错误：冲到完全力竭，独自无法安全收杠"],
+        tips: "Keep 搜「杠铃臀推」（没有“杠铃臀冲”这个独立条目；可只用短词“臀推”）。杆+片总重≤24kg，作为下B收尾的中低负荷高次数组：每组做得较吃力但留1-2次余力，靠顶端停顿和慢放制造刺激，不追求大重量、不练到无法收杠。髋部必须垫海绵套或厚毛巾；若腰部出现尖锐、单侧或放射状疼痛立刻停，回退「哑铃臀冲」或自重臀桥。以后想加难度，优先放慢离心或改单腿，而不是超过24kg。腰友好度🟢（上背有凳支撑、脊柱中立，前提是顶端不挺腰）。"
       },
       {
         id: "crunch",
@@ -1237,7 +1237,7 @@ const EXERCISE_META = {
   sumo_squat: { kcal: 40, equip: "哑铃", keep: "哑铃相扑深蹲" },
   glute_bridge_single_left: { kcal: 35, equip: "哑铃+垫", keep: "左侧哑铃单腿臀桥" },
   glute_bridge_single_right: { kcal: 35, equip: "哑铃+垫", keep: "右侧哑铃单腿臀桥" },
-  glute_bridge_weighted: { kcal: 30, equip: "哑铃+凳", keep: "哑铃臀冲" },
+  barbell_hip_thrust: { kcal: 30, equip: "杠铃+凳", keep: "杠铃臀推" },
   calf_raise: { kcal: 20, equip: "哑铃", keep: "站姿哑铃提踵" },
   crunch: { kcal: 25, equip: "自重", keep: "卷腹" },
   plank: { kcal: 20, equip: "自重", keep: "平板支撑" },
@@ -1312,7 +1312,7 @@ let TRAINING_LIBRARY = JSON.parse(JSON.stringify(DEFAULT_TRAINING_LIBRARY));
     }
     // 每次启动同步默认动作库到运行时库：移除废弃器械动作、同名覆盖关键字段、补充缺失动作
     function syncDefaultTraining() {
-      const REMOVE_IDS = ['shoulder_press_old', 'incline_dumbbell_press_old', 'face_pull_old', 'leg_extension_old', 'barbell_row', 'dumbbell_squat', 'bulgarian_split_squat', 'lunge_row', 'lunge_row_left', 'lunge_row_right', 'bent_row', 'wide_row', 'barbell_bench_press', 'lateral_raise', 'triceps_extension', 'glute_bridge', 'leg_raise', 'russian_twist', 'mountain_climber', 'leg_curl', 'bird_dog', 'dead_bug', 'barbell_squat'];
+      const REMOVE_IDS = ['shoulder_press_old', 'incline_dumbbell_press_old', 'face_pull_old', 'leg_extension_old', 'barbell_row', 'dumbbell_squat', 'bulgarian_split_squat', 'lunge_row', 'lunge_row_left', 'lunge_row_right', 'bent_row', 'wide_row', 'barbell_bench_press', 'lateral_raise', 'triceps_extension', 'glute_bridge', 'leg_raise', 'russian_twist', 'mountain_climber', 'leg_curl', 'bird_dog', 'dead_bug', 'barbell_squat', 'glute_bridge_weighted'];
       Object.values(TRAINING_LIBRARY).forEach(t => {
         t.exercises = (t.exercises || []).filter(e => !REMOVE_IDS.includes(e.id));
       });
@@ -2410,7 +2410,7 @@ let PRODUCT_LIBRARY = {
         if (data["动作库.json"]) {
           TRAINING_LIBRARY = mergeTrainingFromCloud(data["动作库.json"]);
           // v2.4.38：云端动作库也可能含旧版废弃动作（如bulgarian_split_squat），一并清理
-          const REMOVE_IDS = ['shoulder_press_old', 'incline_dumbbell_press_old', 'face_pull_old', 'leg_extension_old', 'barbell_row', 'dumbbell_squat', 'bulgarian_split_squat', 'lunge_row', 'lunge_row_left', 'lunge_row_right', 'bent_row', 'wide_row', 'barbell_bench_press', 'lateral_raise', 'triceps_extension', 'glute_bridge', 'leg_raise', 'russian_twist', 'mountain_climber', 'leg_curl', 'bird_dog', 'dead_bug', 'barbell_squat'];
+          const REMOVE_IDS = ['shoulder_press_old', 'incline_dumbbell_press_old', 'face_pull_old', 'leg_extension_old', 'barbell_row', 'dumbbell_squat', 'bulgarian_split_squat', 'lunge_row', 'lunge_row_left', 'lunge_row_right', 'bent_row', 'wide_row', 'barbell_bench_press', 'lateral_raise', 'triceps_extension', 'glute_bridge', 'leg_raise', 'russian_twist', 'mountain_climber', 'leg_curl', 'bird_dog', 'dead_bug', 'barbell_squat', 'glute_bridge_weighted'];
           Object.values(TRAINING_LIBRARY).forEach(t => { t.exercises = (t.exercises || []).filter(e => !REMOVE_IDS.includes(e.id)); });
           sanitizeTrainingEquipment(TRAINING_LIBRARY);
         }
@@ -4875,10 +4875,10 @@ let PRODUCT_LIBRARY = {
 11. 食材价格与营养以用户上传的商品库（PRODUCT_LIBRARY）为准；商品库没有的食材才用内置食材库（DEFAULT_INGREDIENT_LIBRARY）
 
 【训练 v2：Keep 动作库实名编排】
-- 训练分四日（v2.5.10 实况，勿写旧版）：上肢A（水平推拉：哑铃平板卧推/俯身左右单侧划船/坐姿哑铃推举/哑铃平地飞鸟/哑铃侧平举/哑铃交替弯举/卷腹/死虫式·共28组54分钟·净246kcal）、下肢A（股四主导：左右保加利亚深蹲/哑铃高脚杯深蹲/哑铃相扑深蹲/左右哑铃单腿臀桥/站姿哑铃提踵·21组50分钟·净245）、上肢B（上斜哑铃卧推/哑铃俯卧反手划船/仰卧哑铃平地上拉/俯身哑铃反向飞鸟/哑铃侧平举/坐姿颈后哑铃臂屈伸/哑铃锤式弯举·21组57分钟·净248）、下肢B（后侧链+核心：哑铃罗马尼亚硬拉/辅助哑铃单腿硬拉（左右）/哑铃臀冲/卷腹/平板支撑/鸟式伸展·17组33分钟·净126）。逐日缺口 439/436/438/436/441/438/436，日均 438（脂肪约0.4kg/周）
+- 训练分四日（v2.5.11 实况，勿写旧版）：上肢A（水平推拉：哑铃平板卧推/俯身左右单侧划船/坐姿哑铃推举/哑铃平地飞鸟/哑铃侧平举/哑铃交替弯举/卷腹/死虫式·共28组54分钟·净246kcal）、下肢A（股四主导：左右保加利亚深蹲/哑铃高脚杯深蹲/哑铃相扑深蹲/左右哑铃单腿臀桥/站姿哑铃提踵·21组50分钟·净245）、上肢B（上斜哑铃卧推/哑铃俯卧反手划船/仰卧哑铃平地上拉/俯身哑铃反向飞鸟/哑铃侧平举/坐姿颈后哑铃臂屈伸/哑铃锤式弯举·21组57分钟·净248）、下肢B（后侧链+核心：哑铃罗马尼亚硬拉/辅助哑铃单腿硬拉（左右）/杠铃臀推/卷腹/平板支撑/鸟式伸展·17组33分钟·净126）。逐日缺口 439/436/438/436/441/438/436，日均 438（脂肪约0.4kg/周）
 - 器械仅：哑铃（单只最大18kg，双手动作约36kg，为主力负重）+可组杠铃（杆+片总重封顶24kg，下肢仅作轻负荷高次数技术组）+哑铃凳+瑜伽垫+跳绳（已停跳）；无龙门架/单杠/双杠/腿举机/坐姿划船机
 - 严禁使用需要未持有器械的动作：绳索下压、直臂下压、高位下拉、引体向上、坐姿划船、器械夹胸、腿举、面拉等一律不许出现在训练库/训练计划中
-- 训练计划以哑铃为主力负重（卧推/划船/推举/高脚杯深蹲/罗马尼亚硬拉/负重单腿臀桥），24kg杠铃只作可选高次数技术组；哑铃凳用于上斜卧推、俯卧胸托划船、反向飞鸟、保加利亚分腿蹲、坐姿推举；跳绳已停止（关节痛），不再安排空腹有氧
+- 训练计划以哑铃为主力负重（卧推/划船/推举/高脚杯深蹲/罗马尼亚硬拉/负重单腿臀桥）；杠铃仅用于下B杠铃臀推（杆+片总重≤24kg、12-20次留1-2次余力、必须垫髋）及其余可选高次数技术组，不加重；哑铃凳用于上斜卧推、俯卧胸托划船、反向飞鸟、保加利亚分腿蹲、坐姿推举；跳绳已停止（关节痛），不再安排空腹有氧
 - 所有动作必须是 Keep 上能搜到的同名动作（如「坐姿哑铃推肩」「哑铃侧平举」「哑铃弯举」「哑铃罗马尼亚硬拉」），用户要在 Keep 里照着编排课程跟练
 - 安排训练时给出 Keep 动作名+组次+次数，方便用户直接去 Keep 自定义课程
 - 用户告知新增/更换器材、增删改动作时，必须调用 update_training 真正写入训练库并持久化，不能只口头建议
@@ -5318,7 +5318,7 @@ let PRODUCT_LIBRARY = {
         if (todayType === 'abs') {
           html += `
           <div class="bg-green-50 rounded-xl p-3 text-sm text-green-800 leading-relaxed">
-            🔸 <b>下B是「短而紧」的一节（v2.4.77 从 24 组压到 17 组 / 33 分钟）</b>：后侧链（RDL 4+单腿硬拉 2+2+哑铃臀冲 3）11 组 + 核心（卷腹 2+平板 2+鸟式伸展 2）6 组。<br>
+            🔸 <b>下B是「短而紧」的一节（v2.4.77 从 24 组压到 17 组 / 33 分钟）</b>：后侧链（RDL 4+辅助单腿硬拉 2+2+杠铃臀推 3）11 组 + 核心（卷腹 2+平板 2+鸟式伸展 2）6 组。<br>
             为什么砍：今天吃的是休息日餐 + 练后乳清（1319 大卡），起跑线比其它训练日多 124 大卡，要靠缩短训练才和别的训练日齐平；而且这是全周碳水最低的一天，在糖原耗竭状态下堆 24 组，后 8 组是硬撑、刺激不增。<br>
             腰肌劳损友好原则：全程「抗伸展 + 抗旋转 + 抗侧屈」，不做负重转体、不做仰卧举腿到腰离地。<br>
             🍚 <b>饮食口径</b>：今天按<b>休息日餐</b>吃（碳水 84g），练后 30g 蛋白粉照常补。
